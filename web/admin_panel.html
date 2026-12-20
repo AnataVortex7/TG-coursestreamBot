@@ -173,6 +173,47 @@
   .msg-row .msg-inp input{width:100%;padding:8px 10px;border:1.5px solid #e5e5e5;border-radius:7px;font-size:13px;outline:none;transition:border .15s}
   .msg-row .msg-inp input:focus{border-color:#6c63ff}
   .msg-row .remove-msg{background:#ffebee;color:#c62828;border:1.5px solid #ffcdd2;border-radius:7px;padding:7px 10px;cursor:pointer;font-size:13px;white-space:nowrap}
+
+  /* ── Mobile Drawer & Full Responsive Layout ── */
+  .mobile-topbar{display:none;position:fixed;top:0;left:0;right:0;height:54px;background:#1e1e2d;color:#fff;z-index:30;align-items:center;justify-content:space-between;padding:0 14px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+  .mobile-menu-btn{background:rgba(255,255,255,.1);color:#fff;border:none;border-radius:8px;width:38px;height:38px;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .mobile-topbar-title{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sidebar-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35}
+  .sidebar-backdrop.open{display:block}
+  .sidebar-close-btn{display:none;background:rgba(255,255,255,.1);color:#fff;border:none;border-radius:6px;padding:4px 9px;font-size:16px;cursor:pointer}
+  .card{max-width:100%}
+  .main{min-width:0;max-width:100%}
+  .cmd-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-bottom:18px}
+  .cmd-grid-toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin-top:12px}
+  .cmd-grid-4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;margin-top:10px}
+
+  @media (max-width: 768px) {
+    html,body{overflow-x:hidden;width:100%}
+    .mobile-topbar{display:flex}
+    .sidebar{transform:translateX(-100%);transition:transform .22s ease;z-index:40;width:250px;min-width:250px}
+    .sidebar.open{transform:translateX(0)}
+    .sidebar-logo{display:flex;align-items:center;justify-content:space-between}
+    .sidebar-close-btn{display:inline-flex;align-items:center;justify-content:center}
+    .main{margin-left:0 !important;width:100%;padding:68px 12px 32px !important;overflow-x:hidden}
+    .page-header{margin-bottom:16px}
+    .page-title{font-size:18px}
+    .stat-grid,.um-stat-grid{grid-template-columns:repeat(2,1fr) !important;gap:10px}
+    .stat-value,.um-stat .value{font-size:20px}
+    .two-col,.three-col,.stats-grid-3{grid-template-columns:1fr !important;gap:12px}
+    .quick-grid{grid-template-columns:repeat(2,1fr) !important;gap:8px}
+    .card{border-radius:10px;margin-bottom:14px}
+    .card-head{padding:12px 14px;flex-wrap:wrap;gap:8px}
+    .card-body{padding:14px}
+    .form-row input,.form-row select,.login-card input{font-size:16px}
+    .btn{padding:8px 12px;font-size:13px}
+    .btn-sm{padding:6px 10px;font-size:12px}
+    table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+    table th,table td{padding:9px 10px;font-size:12px;white-space:nowrap}
+    .modal{padding:18px;margin:10px;max-height:90vh;overflow-y:auto}
+    .toast{left:12px;right:12px;bottom:14px;justify-content:center}
+    .login-card{margin:14px;padding:28px 22px}
+  }
+
 </style>
 </head>
 <body>
@@ -193,10 +234,19 @@
 
 <!-- PANEL -->
 <div class="layout" id="panelScreen" style="display:none">
-  <div class="sidebar">
+  <div class="mobile-topbar">
+    <button class="mobile-menu-btn" onclick="toggleMobileSidebar()" aria-label="Menu">☰</button>
+    <div class="mobile-topbar-title" id="mobileTopTitle">⚙️ Admin Panel</div>
+    <div style="width:38px"></div>
+  </div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeMobileSidebar()"></div>
+  <div class="sidebar" id="adminSidebar">
     <div class="sidebar-logo">
-      <div class="name">⚙️ Admin Panel</div>
-      <div class="sub">System Admin</div>
+      <div>
+        <div class="name">⚙️ Admin Panel</div>
+        <div class="sub">System Admin</div>
+      </div>
+      <button class="sidebar-close-btn" onclick="closeMobileSidebar()" aria-label="Close">✕</button>
     </div>
     <div style="flex:1;overflow-y:auto">
       <div class="nav-section">Overview</div>
@@ -416,7 +466,7 @@
         <div class="card">
           <div class="card-head">
             <div class="card-title" id="folders-course-name">—</div>
-            <div style="display:flex;gap:8px">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-sm" onclick="loadFolders()">🔄 Refresh</button>
               <button class="btn btn-primary btn-sm" onclick="openFolderModal(null)">➕ New Folder</button>
             </div>
@@ -769,6 +819,312 @@
       </div>
     </div>
 
+    <!-- BOT CONTROLS & TELEGRAM COMMANDS -->
+    <div class="page" id="page-botcontrols">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🎛️ Bot Controls &amp; Commands</div>
+          <div class="page-sub">Sarv Telegram admin commands directly website varun control kara</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadBotControls()">🔄 Refresh</button>
+      </div>
+
+      <!-- Live Toggles -->
+      <div class="card" style="padding:18px;margin-bottom:18px">
+        <div class="card-title">⚡ Live Bot &amp; Watermark Toggles</div>
+        <div id="bc-toggles-grid" class="cmd-grid-toggles">
+          <div style="color:#888">⏳ Loading settings...</div>
+        </div>
+      </div>
+
+      <!-- Watermark / SendChannel / UserbotLog / Thumbnail -->
+      <div class="cmd-grid-2">
+        <div class="card" style="padding:18px">
+          <div class="card-title">💧 Watermark &amp; Channels</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Watermark Text (/setwatermark)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input type="text" id="bc-wm-text" placeholder="e.g. @YourChannel" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveWatermark()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearWatermark()">Clear</button>
+            </div>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Send Channel ID (/setsendchannel)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input type="number" id="bc-send-ch" placeholder="-1001234567890" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveSendChannel()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearSendChannel()">Clear</button>
+            </div>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Userbot Log Group ID (/setuserbotlog)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input type="number" id="bc-ublog-ch" placeholder="-1001234567890" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveUBLog()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearUBLog()">Clear</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">📸 Video Thumbnail (/setthumbnail)</div>
+          <div style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <img id="bc-thumb-preview" src="" alt="Thumbnail" style="width:96px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #333;display:none"/>
+            <div id="bc-thumb-none" style="font-size:13px;color:#888">No thumbnail set</div>
+          </div>
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input type="file" id="bc-thumb-file" accept="image/*" style="max-width:220px"/>
+            <button class="btn btn-primary btn-sm" onclick="bcUploadThumb()">Upload</button>
+            <button class="btn btn-danger btn-sm" onclick="bcClearThumb()">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Caption Replace Rules -->
+      <div class="card" style="padding:18px;margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div class="card-title" style="margin:0">📝 Caption Replace Rules (/setreplace)</div>
+          <button class="btn btn-danger btn-sm" onclick="bcClearReplaceRules()">🗑 Clear All Rules</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">
+          <input type="text" id="bc-rep-old" placeholder="Old text (find)" style="flex:1;min-width:150px"/>
+          <input type="text" id="bc-rep-new" placeholder="New text (empty = delete)" style="flex:1;min-width:150px"/>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin:0">
+            <input type="checkbox" id="bc-rep-line"/> Line mode
+          </label>
+          <button class="btn btn-primary btn-sm" onclick="bcAddReplaceRule()">➕ Add Rule</button>
+        </div>
+        <div id="bc-rep-list" style="margin-top:12px"></div>
+      </div>
+
+      <!-- UserbotDL & Media Tools -->
+      <div class="cmd-grid-2">
+        <div class="card" style="padding:18px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div class="card-title" style="margin:0">📥 Userbot DL (/userbotdl)</div>
+            <span id="bc-ubdl-active" style="font-size:12px;color:#60a5fa"></span>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Source Chat ID (-100...)</label>
+            <input type="number" id="bc-ubdl-chat" placeholder="-1001234567890"/>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Start Msg</label><input type="number" id="bc-ubdl-start" placeholder="1"/></div>
+            <div class="form-row"><label>End Msg</label><input type="number" id="bc-ubdl-end" placeholder="50"/></div>
+            <div class="form-row"><label>Topic (opt)</label><input type="number" id="bc-ubdl-topic" placeholder="0"/></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn btn-primary btn-sm" onclick="bcStartUBDL()">▶ Start DL</button>
+            <button class="btn btn-danger btn-sm" onclick="bcStopUBDL()">⏹ Stop All DL</button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">🔗 Admin Stream Link (/adminstream)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+            <div class="form-row"><label>Message ID *</label><input type="number" id="bc-as-msgid" placeholder="1234"/></div>
+            <div class="form-row"><label>Channel ID (opt)</label><input type="number" id="bc-as-chid" placeholder="0 = LOG_CHANNEL"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcGenAdminStream()">Generate Link</button>
+          <div id="bc-as-out" style="margin-top:10px;font-size:12px;word-break:break-all"></div>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">🎬 Bulk Add Videos (/addvideo) &amp; Daily Limit (/setdlimit)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Course</label>
+            <select id="bc-course-sel"></select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Start Msg ID</label><input type="number" id="bc-av-start" placeholder="10"/></div>
+            <div class="form-row"><label>End Msg ID</label><input type="number" id="bc-av-end" placeholder="50"/></div>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <label>Base Caption</label>
+            <input type="text" id="bc-av-cap" placeholder="Lecture"/>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="bcAddVideos()">➕ Add Videos</button>
+          <div style="display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #e5e7eb;align-items:center">
+            <input type="number" id="bc-dlimit-val" placeholder="Daily limit (0=unlimited)" style="flex:1"/>
+            <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="bcSetDLimit()">Set Daily Limit</button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">📤 Send Course Range (/sendcourse)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>User</label>
+            <select id="bc-sc-user"></select>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <label>Course</label>
+            <select id="bc-sc-course"></select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>From Lecture (opt)</label><input type="number" id="bc-sc-from" placeholder="1"/></div>
+            <div class="form-row"><label>To Lecture (opt)</label><input type="number" id="bc-sc-to" placeholder="all"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcSendCourseRange()">📨 Send to User</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AUTOSYNC & BACKFILL -->
+    <div class="page" id="page-autosync">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🔄 AutoSync &amp; Backfill</div>
+          <div class="page-sub">/autosync, /asadd, /asrun, /astoggle, /astimes, /asreset, /asdel, /asfixrules</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadAutoSync()">🔄 Refresh</button>
+      </div>
+
+      <div class="cmd-grid-2">
+        <div class="card" style="padding:18px">
+          <div class="card-title">➕ Add AutoSync Task (/asadd)</div>
+          <div class="form-row" style="margin-top:10px"><label>Task Name</label><input type="text" id="as-name" placeholder="e.g. MPSC Batch Sync"/></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Source Chat ID *</label><input type="number" id="as-src" placeholder="-100..."/></div>
+            <div class="form-row"><label>Dest Chat ID *</label><input type="number" id="as-dest" placeholder="-100..."/></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Times (IST, comma)</label><input type="text" id="as-times" value="09:00, 21:00"/></div>
+            <div class="form-row"><label>Session Key</label><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="asCreateTask()">➕ Create Task</button>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">🛠️ Replace Rules Backfill (/asfixrules)</div>
+          <div style="font-size:12px;color:#888;margin-top:6px">Destination channels madhlya junya messages var navin replace rules apply kara.</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+            <div class="form-row"><label>Scope (all or task ID)</label><input type="text" id="bf-scope" value="all"/></div>
+            <div class="form-row"><label>Mode</label>
+              <select id="bf-mode">
+                <option value="fast">fast (edit captions)</option>
+                <option value="reupload">reupload (full media)</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn btn-primary btn-sm" onclick="bfStartRun()">▶ Start Backfill</button>
+            <button class="btn btn-danger btn-sm" onclick="bfStopRun()">⏹ Stop Backfill</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:18px">
+        <div class="card-title">📋 AutoSync Tasks</div>
+        <div id="as-list" style="margin-top:12px;overflow-x:auto">Loading...</div>
+      </div>
+    </div>
+
+    <!-- CHATS, INVITES & USER GUARD -->
+    <div class="page" id="page-chatsguard">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🛡️ Chats, Invites &amp; User Guard</div>
+          <div class="page-sub">/blockuser, /unblockuser, /suspicious, /kill, /clearchat, /settg, /unlinktg, /newchat, /linkchat, /invite, /members</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadChatsGuard()">🔄 Refresh</button>
+      </div>
+
+      <!-- User Guard Controls -->
+      <div class="card" style="padding:18px;margin-bottom:18px">
+        <div class="card-title">🛡️ User Guard, Device Kill, ClearChat &amp; Telegram Link</div>
+        <div class="cmd-grid-4">
+          <div class="form-row"><label>Select User</label><select id="cg-user-sel"></select></div>
+          <div class="form-row"><label>Course (for ClearChat, opt)</label><select id="cg-course-clear"><option value="">All Courses</option></select></div>
+          <div class="form-row"><label>Block Days (0=perm)</label><input type="number" id="cg-block-days" value="7"/></div>
+          <div class="form-row"><label>Block Reason</label><input type="text" id="cg-block-reason" placeholder="Suspicious activity"/></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="cgUserInfo()">👁 Full Info</button>
+          <button class="btn btn-danger btn-sm" onclick="cgBlockUser()">🚫 Block</button>
+          <button class="btn btn-primary btn-sm" onclick="cgUnblockUser()">✅ Unblock</button>
+          <button class="btn btn-danger btn-sm" onclick="cgKillDevice()">💀 Kill Device &amp; Sessions</button>
+          <button class="btn btn-sm" style="background:#f59e0b;color:#000" onclick="cgClearChat()">🧹 Clear Bot Chat</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #e5e7eb;align-items:center">
+          <input type="number" id="cg-tg-id" placeholder="Telegram ID (e.g. 987654321)" style="max-width:240px"/>
+          <button class="btn btn-primary btn-sm" onclick="cgSetTG()">🔗 Link TG (/settg)</button>
+          <button class="btn btn-danger btn-sm" onclick="cgUnlinkTG()">🔓 Unlink TG (/unlinktg)</button>
+        </div>
+        <pre id="cg-user-info-out" style="display:none;margin-top:12px;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;max-height:220px;overflow:auto"></pre>
+      </div>
+
+      <!-- Suspicious Users -->
+      <div class="card" style="padding:18px;margin-bottom:18px">
+        <div class="card-title">⚠️ Suspicious / Guarded Users (/suspicious)</div>
+        <div id="cg-suspicious-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+      </div>
+
+      <!-- Bot Chats & New Chat & Course Chat Links -->
+      <div class="cmd-grid-2">
+        <div class="card" style="padding:18px">
+          <div class="card-title">💬 Bot Chats (/botchats, /addchat)</div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <input type="number" id="cg-bc-id" placeholder="-100..." style="flex:1"/>
+            <input type="text" id="cg-bc-title" placeholder="Title" style="flex:1"/>
+            <button class="btn btn-primary btn-sm" onclick="cgAddBotChat()">➕ Add</button>
+          </div>
+          <div id="cg-botchats-list" style="margin-top:10px"></div>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">🆕 Create New TG Channel/Group (/newchat)</div>
+          <div class="form-row" style="margin-top:10px"><label>Title *</label><input type="text" id="cg-nc-title" placeholder="Course Private Group"/></div>
+          <div class="form-row" style="margin-top:8px"><label>About</label><input type="text" id="cg-nc-about" placeholder="Description"/></div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:13px">
+            <label><input type="checkbox" id="cg-nc-group"/> Supergroup</label>
+            <label><input type="checkbox" id="cg-nc-protect" checked/> Protect</label>
+            <label><input type="checkbox" id="cg-nc-hide" checked/> Hide History</label>
+            <label><input type="checkbox" id="cg-nc-addbot" checked/> Add Bot Admin</label>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateNewChat()">✨ Create Chat</button>
+        </div>
+
+        <div class="card" style="padding:18px">
+          <div class="card-title">🔗 Course Linked Chats (/linkchat, /unlinkchat)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Course</label>
+            <select id="cg-cc-course" onchange="cgLoadCourseChats()"></select>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input type="number" id="cg-cc-chatid" placeholder="Chat ID (-100...)" style="flex:1"/>
+            <input type="text" id="cg-cc-title" placeholder="Title" style="flex:1"/>
+            <button class="btn btn-primary btn-sm" onclick="cgLinkCourseChat()">Link</button>
+          </div>
+          <div id="cg-coursechats-list" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <!-- Course Invites & Members -->
+      <div class="card" style="padding:18px;margin-bottom:18px">
+        <div class="card-title">🎟️ Generate Course Invite (/invite)</div>
+        <div class="cmd-grid-4">
+          <div class="form-row"><label>Course</label><select id="cg-inv-course"></select></div>
+          <div class="form-row"><label>Student TG ID *</label><input type="number" id="cg-inv-tg" placeholder="987654321"/></div>
+          <div class="form-row"><label>Link Expiry (hrs)</label><input type="number" id="cg-inv-hrs" value="24"/></div>
+          <div class="form-row"><label>Member Days (0=course)</label><input type="number" id="cg-inv-days" value="0"/></div>
+        </div>
+        <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateInvite()">🎟️ Generate Invite</button>
+        <pre id="cg-inv-out" style="display:none;margin-top:10px;background:#0f172a;color:#a7f3d0;padding:10px;border-radius:8px;font-size:12px;white-space:pre-wrap"></pre>
+      </div>
+
+      <div class="cmd-grid-2">
+        <div class="card" style="padding:18px">
+          <div class="card-title">📜 Recent Invites (/invites)</div>
+          <div id="cg-invites-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+        </div>
+        <div class="card" style="padding:18px">
+          <div class="card-title">👥 Active Chat Members (/members)</div>
+          <div id="cg-members-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+        </div>
+      </div>
+    </div>
+
   </div><!-- /main -->
 </div><!-- /layout -->
 
@@ -867,311 +1223,6 @@
       <button class="btn btn-primary" id="folder-modal-save" onclick="saveFolder()">💾 Save Folder</button>
     </div>
 
-    <!-- BOT CONTROLS & TELEGRAM COMMANDS -->
-    <div class="page" id="page-botcontrols">
-      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-        <div>
-          <div class="page-title">🎛️ Bot Controls &amp; Commands</div>
-          <div class="page-sub">Sarv Telegram admin commands directly website varun control kara</div>
-        </div>
-        <button class="btn btn-primary btn-sm" onclick="loadBotControls()">🔄 Refresh</button>
-      </div>
-
-      <!-- Live Toggles -->
-      <div class="card" style="margin-bottom:18px">
-        <div class="card-title">⚡ Live Bot &amp; Watermark Toggles</div>
-        <div id="bc-toggles-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px">
-          <div style="color:#888">⏳ Loading settings...</div>
-        </div>
-      </div>
-
-      <!-- Watermark / SendChannel / UserbotLog / Thumbnail -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
-        <div class="card">
-          <div class="card-title">💧 Watermark &amp; Channels</div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Watermark Text (/setwatermark)</label>
-            <div style="display:flex;gap:8px">
-              <input type="text" id="bc-wm-text" placeholder="e.g. @YourChannel" style="flex:1"/>
-              <button class="btn btn-primary btn-sm" onclick="bcSaveWatermark()">Save</button>
-              <button class="btn btn-danger btn-sm" onclick="bcClearWatermark()">Clear</button>
-            </div>
-          </div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Send Channel ID (/setsendchannel)</label>
-            <div style="display:flex;gap:8px">
-              <input type="number" id="bc-send-ch" placeholder="-1001234567890" style="flex:1"/>
-              <button class="btn btn-primary btn-sm" onclick="bcSaveSendChannel()">Save</button>
-              <button class="btn btn-danger btn-sm" onclick="bcClearSendChannel()">Clear</button>
-            </div>
-          </div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Userbot Log Group ID (/setuserbotlog)</label>
-            <div style="display:flex;gap:8px">
-              <input type="number" id="bc-ublog-ch" placeholder="-1001234567890" style="flex:1"/>
-              <button class="btn btn-primary btn-sm" onclick="bcSaveUBLog()">Save</button>
-              <button class="btn btn-danger btn-sm" onclick="bcClearUBLog()">Clear</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">📸 Video Thumbnail (/setthumbnail)</div>
-          <div style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-            <img id="bc-thumb-preview" src="" alt="Thumbnail" style="width:96px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #333;display:none"/>
-            <div id="bc-thumb-none" style="font-size:13px;color:#888">No thumbnail set</div>
-          </div>
-          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <input type="file" id="bc-thumb-file" accept="image/*" style="max-width:220px"/>
-            <button class="btn btn-primary btn-sm" onclick="bcUploadThumb()">Upload</button>
-            <button class="btn btn-danger btn-sm" onclick="bcClearThumb()">Clear</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Caption Replace Rules -->
-      <div class="card" style="margin-bottom:18px">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div class="card-title" style="margin:0">📝 Caption Replace Rules (/setreplace)</div>
-          <button class="btn btn-danger btn-sm" onclick="bcClearReplaceRules()">🗑 Clear All Rules</button>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">
-          <input type="text" id="bc-rep-old" placeholder="Old text (find)" style="flex:1;min-width:150px"/>
-          <input type="text" id="bc-rep-new" placeholder="New text (empty = delete)" style="flex:1;min-width:150px"/>
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin:0">
-            <input type="checkbox" id="bc-rep-line"/> Line mode
-          </label>
-          <button class="btn btn-primary btn-sm" onclick="bcAddReplaceRule()">➕ Add Rule</button>
-        </div>
-        <div id="bc-rep-list" style="margin-top:12px"></div>
-      </div>
-
-      <!-- UserbotDL & Media Tools -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <div class="card-title" style="margin:0">📥 Userbot DL (/userbotdl)</div>
-            <span id="bc-ubdl-active" style="font-size:12px;color:#60a5fa"></span>
-          </div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Source Chat ID (-100...)</label>
-            <input type="number" id="bc-ubdl-chat" placeholder="-1001234567890"/>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px">
-            <div class="form-row"><label>Start Msg</label><input type="number" id="bc-ubdl-start" placeholder="1"/></div>
-            <div class="form-row"><label>End Msg</label><input type="number" id="bc-ubdl-end" placeholder="50"/></div>
-            <div class="form-row"><label>Topic (opt)</label><input type="number" id="bc-ubdl-topic" placeholder="0"/></div>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button class="btn btn-primary btn-sm" onclick="bcStartUBDL()">▶ Start DL</button>
-            <button class="btn btn-danger btn-sm" onclick="bcStopUBDL()">⏹ Stop All DL</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">🔗 Admin Stream Link (/adminstream)</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-            <div class="form-row"><label>Message ID *</label><input type="number" id="bc-as-msgid" placeholder="1234"/></div>
-            <div class="form-row"><label>Channel ID (opt)</label><input type="number" id="bc-as-chid" placeholder="0 = LOG_CHANNEL"/></div>
-          </div>
-          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcGenAdminStream()">Generate Link</button>
-          <div id="bc-as-out" style="margin-top:10px;font-size:12px;word-break:break-all"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">🎬 Bulk Add Videos (/addvideo) &amp; Daily Limit (/setdlimit)</div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Course</label>
-            <select id="bc-course-sel"></select>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-            <div class="form-row"><label>Start Msg ID</label><input type="number" id="bc-av-start" placeholder="10"/></div>
-            <div class="form-row"><label>End Msg ID</label><input type="number" id="bc-av-end" placeholder="50"/></div>
-          </div>
-          <div class="form-row" style="margin-top:8px">
-            <label>Base Caption</label>
-            <input type="text" id="bc-av-cap" placeholder="Lecture"/>
-          </div>
-          <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="bcAddVideos()">➕ Add Videos</button>
-          <div style="display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);align-items:center">
-            <input type="number" id="bc-dlimit-val" placeholder="Daily limit (0=unlimited)" style="flex:1"/>
-            <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="bcSetDLimit()">Set Daily Limit</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">📤 Send Course Range (/sendcourse)</div>
-          <div class="form-row" style="margin-top:10px">
-            <label>User</label>
-            <select id="bc-sc-user"></select>
-          </div>
-          <div class="form-row" style="margin-top:8px">
-            <label>Course</label>
-            <select id="bc-sc-course"></select>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-            <div class="form-row"><label>From Lecture (opt)</label><input type="number" id="bc-sc-from" placeholder="1"/></div>
-            <div class="form-row"><label>To Lecture (opt)</label><input type="number" id="bc-sc-to" placeholder="all"/></div>
-          </div>
-          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcSendCourseRange()">📨 Send to User</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- AUTOSYNC & BACKFILL -->
-    <div class="page" id="page-autosync">
-      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-        <div>
-          <div class="page-title">🔄 AutoSync &amp; Backfill</div>
-          <div class="page-sub">/autosync, /asadd, /asrun, /astoggle, /astimes, /asreset, /asdel, /asfixrules</div>
-        </div>
-        <button class="btn btn-primary btn-sm" onclick="loadAutoSync()">🔄 Refresh</button>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
-        <div class="card">
-          <div class="card-title">➕ Add AutoSync Task (/asadd)</div>
-          <div class="form-row" style="margin-top:10px"><label>Task Name</label><input type="text" id="as-name" placeholder="e.g. MPSC Batch Sync"/></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-            <div class="form-row"><label>Source Chat ID *</label><input type="number" id="as-src" placeholder="-100..."/></div>
-            <div class="form-row"><label>Dest Chat ID *</label><input type="number" id="as-dest" placeholder="-100..."/></div>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-            <div class="form-row"><label>Times (IST, comma)</label><input type="text" id="as-times" value="09:00, 21:00"/></div>
-            <div class="form-row"><label>Session Key</label><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div>
-          </div>
-          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="asCreateTask()">➕ Create Task</button>
-        </div>
-
-        <div class="card">
-          <div class="card-title">🛠️ Replace Rules Backfill (/asfixrules)</div>
-          <div style="font-size:12px;color:#888;margin-top:6px">Destination channels madhlya junya messages var navin replace rules apply kara.</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-            <div class="form-row"><label>Scope (all or task ID)</label><input type="text" id="bf-scope" value="all"/></div>
-            <div class="form-row"><label>Mode</label>
-              <select id="bf-mode">
-                <option value="fast">fast (edit captions)</option>
-                <option value="reupload">reupload (full media)</option>
-              </select>
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:12px">
-            <button class="btn btn-primary btn-sm" onclick="bfStartRun()">▶ Start Backfill</button>
-            <button class="btn btn-danger btn-sm" onclick="bfStopRun()">⏹ Stop Backfill</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">📋 AutoSync Tasks</div>
-        <div id="as-list" style="margin-top:12px;overflow-x:auto">Loading...</div>
-      </div>
-    </div>
-
-    <!-- CHATS, INVITES & USER GUARD -->
-    <div class="page" id="page-chatsguard">
-      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-        <div>
-          <div class="page-title">🛡️ Chats, Invites &amp; User Guard</div>
-          <div class="page-sub">/blockuser, /unblockuser, /suspicious, /kill, /clearchat, /settg, /unlinktg, /newchat, /linkchat, /invite, /members</div>
-        </div>
-        <button class="btn btn-primary btn-sm" onclick="loadChatsGuard()">🔄 Refresh</button>
-      </div>
-
-      <!-- User Guard Controls -->
-      <div class="card" style="margin-bottom:18px">
-        <div class="card-title">🛡️ User Guard, Device Kill, ClearChat &amp; Telegram Link</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px">
-          <div class="form-row"><label>Select User</label><select id="cg-user-sel"></select></div>
-          <div class="form-row"><label>Course (for ClearChat, opt)</label><select id="cg-course-clear"><option value="">All Courses</option></select></div>
-          <div class="form-row"><label>Block Days (0=perm)</label><input type="number" id="cg-block-days" value="7"/></div>
-          <div class="form-row"><label>Block Reason</label><input type="text" id="cg-block-reason" placeholder="Suspicious activity"/></div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="cgUserInfo()">👁 Full Info</button>
-          <button class="btn btn-danger btn-sm" onclick="cgBlockUser()">🚫 Block</button>
-          <button class="btn btn-primary btn-sm" onclick="cgUnblockUser()">✅ Unblock</button>
-          <button class="btn btn-danger btn-sm" onclick="cgKillDevice()">💀 Kill Device &amp; Sessions</button>
-          <button class="btn btn-sm" style="background:#f59e0b;color:#000" onclick="cgClearChat()">🧹 Clear Bot Chat</button>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);align-items:center">
-          <input type="number" id="cg-tg-id" placeholder="Telegram ID (e.g. 987654321)" style="max-width:240px"/>
-          <button class="btn btn-primary btn-sm" onclick="cgSetTG()">🔗 Link TG (/settg)</button>
-          <button class="btn btn-danger btn-sm" onclick="cgUnlinkTG()">🔓 Unlink TG (/unlinktg)</button>
-        </div>
-        <pre id="cg-user-info-out" style="display:none;margin-top:12px;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;max-height:220px;overflow:auto"></pre>
-      </div>
-
-      <!-- Suspicious Users -->
-      <div class="card" style="margin-bottom:18px">
-        <div class="card-title">⚠️ Suspicious / Guarded Users (/suspicious)</div>
-        <div id="cg-suspicious-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
-      </div>
-
-      <!-- Bot Chats & New Chat & Course Chat Links -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
-        <div class="card">
-          <div class="card-title">💬 Bot Chats (/botchats, /addchat)</div>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <input type="number" id="cg-bc-id" placeholder="-100..." style="flex:1"/>
-            <input type="text" id="cg-bc-title" placeholder="Title" style="flex:1"/>
-            <button class="btn btn-primary btn-sm" onclick="cgAddBotChat()">➕ Add</button>
-          </div>
-          <div id="cg-botchats-list" style="margin-top:10px"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">🆕 Create New TG Channel/Group (/newchat)</div>
-          <div class="form-row" style="margin-top:10px"><label>Title *</label><input type="text" id="cg-nc-title" placeholder="Course Private Group"/></div>
-          <div class="form-row" style="margin-top:8px"><label>About</label><input type="text" id="cg-nc-about" placeholder="Description"/></div>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:13px">
-            <label><input type="checkbox" id="cg-nc-group"/> Supergroup</label>
-            <label><input type="checkbox" id="cg-nc-protect" checked/> Protect</label>
-            <label><input type="checkbox" id="cg-nc-hide" checked/> Hide History</label>
-            <label><input type="checkbox" id="cg-nc-addbot" checked/> Add Bot Admin</label>
-          </div>
-          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateNewChat()">✨ Create Chat</button>
-        </div>
-
-        <div class="card">
-          <div class="card-title">🔗 Course Linked Chats (/linkchat, /unlinkchat)</div>
-          <div class="form-row" style="margin-top:10px">
-            <label>Course</label>
-            <select id="cg-cc-course" onchange="cgLoadCourseChats()"></select>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:8px">
-            <input type="number" id="cg-cc-chatid" placeholder="Chat ID (-100...)" style="flex:1"/>
-            <input type="text" id="cg-cc-title" placeholder="Title" style="flex:1"/>
-            <button class="btn btn-primary btn-sm" onclick="cgLinkCourseChat()">Link</button>
-          </div>
-          <div id="cg-coursechats-list" style="margin-top:10px"></div>
-        </div>
-      </div>
-
-      <!-- Course Invites & Members -->
-      <div class="card" style="margin-bottom:18px">
-        <div class="card-title">🎟️ Generate Course Invite (/invite)</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:10px">
-          <div class="form-row"><label>Course</label><select id="cg-inv-course"></select></div>
-          <div class="form-row"><label>Student TG ID *</label><input type="number" id="cg-inv-tg" placeholder="987654321"/></div>
-          <div class="form-row"><label>Link Expiry (hrs)</label><input type="number" id="cg-inv-hrs" value="24"/></div>
-          <div class="form-row"><label>Member Days (0=course)</label><input type="number" id="cg-inv-days" value="0"/></div>
-        </div>
-        <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateInvite()">🎟️ Generate Invite</button>
-        <pre id="cg-inv-out" style="display:none;margin-top:10px;background:#0f172a;color:#a7f3d0;padding:10px;border-radius:8px;font-size:12px;white-space:pre-wrap"></pre>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px">
-        <div class="card">
-          <div class="card-title">📜 Recent Invites (/invites)</div>
-          <div id="cg-invites-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
-        </div>
-        <div class="card">
-          <div class="card-title">👥 Active Chat Members (/members)</div>
-          <div id="cg-members-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
-        </div>
-      </div>
-    </div>
   </div>
 </div>
 
@@ -1358,7 +1409,24 @@ async function doLogout() {
 }
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
+function toggleMobileSidebar() {
+  const sb = document.getElementById('adminSidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  if (!sb || !bd) return;
+  const open = sb.classList.toggle('open');
+  bd.classList.toggle('open', open);
+}
+function closeMobileSidebar() {
+  const sb = document.getElementById('adminSidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  if (sb) sb.classList.remove('open');
+  if (bd) bd.classList.remove('open');
+}
+
 function goto(name, el) {
+  closeMobileSidebar();
+  const mt = document.getElementById('mobileTopTitle');
+  if (mt && el) mt.textContent = el.textContent.trim();
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
@@ -3172,7 +3240,7 @@ function renderBotToggles(s) {
   document.getElementById('bc-toggles-grid').innerHTML = items.map(it => {
     const good = it.invert ? !it.val : it.val;
     const badgeColor = good ? '#10b981' : '#ef4444';
-    return `<div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);display:flex;justify-content:space-between;align-items:center;gap:10px">
+    return `<div style="padding:12px;border-radius:10px;border:1px solid #e5e7eb;background:#f9fafb;display:flex;justify-content:space-between;align-items:center;gap:10px">
       <div>
         <div style="font-weight:600;font-size:13px">${esc(it.label)}</div>
         <div style="font-size:11px;color:#888;margin-top:2px">${esc(it.sub)}</div>
@@ -3464,7 +3532,7 @@ async function cgLoadBotChats() {
     box.innerHTML = list.map(c => {
       const id = c.chat_id || c.ChatID;
       const title = c.title || c.Title || id;
-      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:12px">
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #f0f0f0;font-size:12px">
         <span><b>${esc(title)}</b> <code>${esc(id)}</code></span>
         <button class="btn btn-danger btn-sm" onclick="api('/cmd/botchats/${esc(id)}',{method:'DELETE'}).then(()=>{toast('Removed');cgLoadBotChats();})">🗑</button>
       </div>`;
@@ -3502,7 +3570,7 @@ async function cgLoadCourseChats() {
     if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No chats linked to this course.</div>'; return; }
     box.innerHTML = list.map(c => {
       const chid = c.chat_id || c.ChatID;
-      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:12px">
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #f0f0f0;font-size:12px">
         <span><b>${esc(c.title || c.Title || chid)}</b> <code>${esc(chid)}</code></span>
         <button class="btn btn-danger btn-sm" onclick="api('/cmd/coursechats/unlink',{method:'POST',body:JSON.stringify({course_id:'${esc(cid)}',chat_id:${chid}})}).then(()=>{toast('Unlinked');cgLoadCourseChats();})">Unlink</button>
       </div>`;
