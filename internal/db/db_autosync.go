@@ -28,6 +28,8 @@ type AutoSyncTask struct {
 	DestChat     int64              `bson:"dest_chat"`
 	DestTitle    string             `bson:"dest_title"`
 	MirrorTopics bool               `bson:"mirror_topics"`
+	TopicField    string             `bson:"topic_field,omitempty"`     // caption madhla field word (e.g. "Topic", "Subject") -> auto forum topic
+	TopicMaxWords int                `bson:"topic_max_words,omitempty"` // 0 = full line, N > 0 = first N words
 	Mode         string             `bson:"mode"`  // "fast" | "full"
 	Times        []string           `bson:"times"` // "HH:MM" (IST)
 	Replaces     []ReplaceRule      `bson:"replaces"`
@@ -44,6 +46,7 @@ type AutoSyncTask struct {
 func colAutoSyncTasks() *mongo.Collection  { return Database.Collection("autosync_tasks") }
 func colAutoSyncMap() *mongo.Collection    { return Database.Collection("autosync_map") }
 func colAutoSyncTopics() *mongo.Collection { return Database.Collection("autosync_topics") }
+func colAutoSyncCaptionTopics() *mongo.Collection { return Database.Collection("autosync_caption_topics") }
 func colAutoSyncFails() *mongo.Collection  { return Database.Collection("autosync_fails") }
 
 // EnsureAutoSyncIndexes — unique indexes (duplicate protection DB level var pan).
@@ -56,6 +59,10 @@ func EnsureAutoSyncIndexes() {
 	})
 	_, _ = colAutoSyncTopics().Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "task_id", Value: 1}, {Key: "src_topic", Value: 1}},
+		Options: options.Index().SetUnique(true),
+	})
+	_, _ = colAutoSyncCaptionTopics().Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "task_id", Value: 1}, {Key: "topic_key", Value: 1}},
 		Options: options.Index().SetUnique(true),
 	})
 }
@@ -120,6 +127,7 @@ func DeleteAutoSyncTask(id primitive.ObjectID) error {
 	}
 	_, _ = colAutoSyncMap().DeleteMany(ctx, bson.M{"task_id": id})
 	_, _ = colAutoSyncTopics().DeleteMany(ctx, bson.M{"task_id": id})
+	_, _ = colAutoSyncCaptionTopics().DeleteMany(ctx, bson.M{"task_id": id})
 	_, _ = colAutoSyncFails().DeleteMany(ctx, bson.M{"task_id": id})
 	return nil
 }
@@ -378,4 +386,38 @@ func AutoSyncMapSetEdit(taskID primitive.ObjectID, srcMsg, editDate int) {
 		bson.M{"task_id": taskID, "src_msg_id": srcMsg},
 		bson.M{"$set": bson.M{"edit_date": editDate}},
 	)
+}
+
+
+// AutoSyncCaptionTopicGet — caption-based topic key (normalized lowercase) sathi destination topic ID.
+func AutoSyncCaptionTopicGet(taskID primitive.ObjectID, topicKey string) (int, bool) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	var d struct {
+		DestTopic int `bson:"dest_topic"`
+	}
+	err := colAutoSyncCaptionTopics().FindOne(ctx, bson.M{"task_id": taskID, "topic_key": topicKey}).Decode(&d)
+	if err != nil || d.DestTopic <= 0 {
+		return 0, false
+	}
+	return d.DestTopic, true
+}
+
+// AutoSyncCaptionTopicPut — caption-based topic mapping save/update karto.
+func AutoSyncCaptionTopicPut(taskID primitive.ObjectID, topicKey, title string, destTopic int) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, err := colAutoSyncCaptionTopics().UpdateOne(ctx,
+		bson.M{"task_id": taskID, "topic_key": topicKey},
+		bson.M{"$set": bson.M{"title": title, "dest_topic": destTopic, "updated_at": time.Now()}},
+		options.Update().SetUpsert(true),
+	)
+	return err
+}
+
+// AutoSyncCaptionTopicDelete — destination topic delete zala asel tar mapping kadhto (parat banvla jail).
+func AutoSyncCaptionTopicDelete(taskID primitive.ObjectID, topicKey string) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, _ = colAutoSyncCaptionTopics().DeleteOne(ctx, bson.M{"task_id": taskID, "topic_key": topicKey})
 }

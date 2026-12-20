@@ -301,17 +301,19 @@ func cmdListAutoSync(c *gin.Context) {
 
 func cmdCreateAutoSync(c *gin.Context) {
 	var req struct {
-		Name       string `json:"name"`
-		SourceID   int64  `json:"source_id"`
-		DestID     int64  `json:"dest_id"`
-		Times      string `json:"times"`
-		SessionKey string `json:"session_key"`
+		Name          string `json:"name"`
+		SourceID      int64  `json:"source_id"`
+		DestID        int64  `json:"dest_id"`
+		Times         string `json:"times"`
+		SessionKey    string `json:"session_key"`
+		TopicField    string `json:"topic_field"`
+		TopicMaxWords int    `json:"topic_max_words"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	t, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey)
+	t, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.TopicField, req.TopicMaxWords)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -830,16 +832,18 @@ func cmdListUserbots(c *gin.Context) {
 
 func cmdUpdateAutoSyncConfig(c *gin.Context) {
 	var req struct {
-		Name         string `json:"name"`
-		SessionKey   string `json:"session_key"`
-		Mode         string `json:"mode"`
-		MirrorTopics bool   `json:"mirror_topics"`
+		Name          string `json:"name"`
+		SessionKey    string `json:"session_key"`
+		Mode          string `json:"mode"`
+		MirrorTopics  bool   `json:"mirror_topics"`
+		TopicField    string `json:"topic_field"`
+		TopicMaxWords int    `json:"topic_max_words"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	if err := commands.WebUpdateAutoSyncConfig(c.Param("id"), req.Name, req.SessionKey, req.Mode, req.MirrorTopics); err != nil {
+	if err := commands.WebUpdateAutoSyncConfig(c.Param("id"), req.Name, req.SessionKey, req.Mode, req.MirrorTopics, req.TopicField, req.TopicMaxWords); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

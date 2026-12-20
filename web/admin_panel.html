@@ -992,6 +992,11 @@
             <div class="form-row"><label>Times (IST, comma)</label><input type="text" id="as-times" value="09:00, 21:00"/></div>
             <div class="form-row"><label>Session Key</label><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div>
           </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Caption Topic Word (opt)</label><input type="text" id="as-tfield" placeholder="e.g. Topic, Subject, Batch"/></div>
+            <div class="form-row"><label>Topic Words (0 = Full Line)</label><input type="number" id="as-twords" value="0" min="0" placeholder="0 = complete line"/></div>
+          </div>
+          <div style="font-size:11px;color:#666;margin-top:-6px;margin-bottom:6px">💡 Dest Forum Group asel tar caption madhlya ya word samorcha text automatic Topic banvel (same name = same topic).</div>
           <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="asCreateTask()">➕ Create Task</button>
         </div>
 
@@ -3478,6 +3483,7 @@ async function loadAutoSync(silent = false) {
               <span>🔑 Session: <code>${esc(t.session_key || 'main')}</code></span>
               <span>⚡ Mode: <b>${esc(t.mode || 'full')}</b></span>
               <span>📂 Topics: <b>${t.mirror_topics ? 'Mirror ON' : 'OFF'}</b></span>
+              ${t.topic_field ? `<span>🏷️ Auto-Topic: <b>${esc(t.topic_field)}</b> (${t.topic_max_words > 0 ? t.topic_max_words + ' words' : 'Full line'})</span>` : ''}
               <span>🕒 IST: <b>${esc((t.schedule_times || []).join(', ') || 'Manual')}</b></span>
               <span>📍 Cursor: <b>#${t.last_msg_id}</b></span>
               <span>📦 Copied: <b>${t.total_copied}</b></span>
@@ -3512,7 +3518,9 @@ async function asCreateTask() {
     source_id: parseInt(document.getElementById('as-src').value || '0', 10),
     dest_id: parseInt(document.getElementById('as-dest').value || '0', 10),
     times: document.getElementById('as-times').value.trim(),
-    session_key: document.getElementById('as-sess').value.trim()
+    session_key: document.getElementById('as-sess').value.trim(),
+    topic_field: (document.getElementById('as-tfield')?.value || '').trim(),
+    topic_max_words: parseInt(document.getElementById('as-twords')?.value || '0', 10) || 0
   };
   try { await cmdApi('/cmd/autosync', { method: 'POST', body: JSON.stringify(body) }); toast('AutoSync task created'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); }
 }
@@ -3530,9 +3538,17 @@ async function asEditConfig(id) {
   if (session_key === null) return;
   const mode = prompt('Mode (full or fast):', t.mode || 'full');
   if (mode === null) return;
-  const mirror_topics = confirm('Mirror Forum Topics ON thevayche ka? (OK = ON, Cancel = OFF)');
+  const topic_field = prompt('Caption Topic Word (e.g. Topic, Subject, Batch — empty = OFF):', t.topic_field || '');
+  if (topic_field === null) return;
+  let topic_max_words = t.topic_max_words || 0;
+  if (topic_field.trim() !== '') {
+    const mw = prompt('Word samorche kiti words ghyayche? (0 = complete line, e.g. 0, 2, 3):', String(topic_max_words));
+    if (mw === null) return;
+    topic_max_words = parseInt(mw || '0', 10) || 0;
+  }
+  const mirror_topics = confirm('Source Forum Topics Mirror ON thevayche ka? (OK = ON, Cancel = OFF)');
   try {
-    await cmdApi('/cmd/autosync/' + id + '/config', { method: 'PUT', body: JSON.stringify({ name: t.name, session_key: session_key.trim(), mode: mode.trim().toLowerCase(), mirror_topics }) });
+    await cmdApi('/cmd/autosync/' + id + '/config', { method: 'PUT', body: JSON.stringify({ name: t.name, session_key: session_key.trim(), mode: mode.trim().toLowerCase(), mirror_topics, topic_field: topic_field.trim(), topic_max_words }) });
     toast('Task config updated');
     loadAutoSync();
   } catch (e) { toast(e.message, 'error'); }

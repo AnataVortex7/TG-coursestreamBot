@@ -696,7 +696,11 @@ func asSendOne(ctx context.Context, c *gotgproto.Client, t *db.AutoSyncTask, dst
 
 	var replyTo tg.InputReplyToClass
 	if replyDest > 0 {
-		replyTo = &tg.InputReplyToMessage{ReplyToMsgID: replyDest}
+		rt := &tg.InputReplyToMessage{ReplyToMsgID: replyDest}
+		if destTopic > 1 && replyDest != destTopic {
+			rt.SetTopMsgID(destTopic)
+		}
+		replyTo = rt
 	} else if destTopic > 1 {
 		replyTo = &tg.InputReplyToMessage{ReplyToMsgID: destTopic}
 	}
@@ -1313,7 +1317,42 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 		// ── topic ──
 		destTopic := 0
 		srcTopic := 0
-		if mirror {
+		captTopicTitle := ""
+		captTopicKey := ""
+		if dst.Forum && strings.TrimSpace(t.TopicField) != "" {
+			// Try caption after replace rules first (so cleaned names are used), fallback to raw caption
+			replacedCap := applyRules(m.Message, asRulesFor(t))
+			captTopicTitle, captTopicKey = asExtractCaptionTopic(replacedCap, t.TopicField, t.TopicMaxWords)
+			if captTopicKey == "" {
+				captTopicTitle, captTopicKey = asExtractCaptionTopic(m.Message, t.TopicField, t.TopicMaxWords)
+			}
+			if captTopicKey != "" {
+				asProgUpdate(taskID, func(p *asProgress) { p.Phase = "📂 Caption topic check/create: " + captTopicTitle })
+				dt, terr := asRetryConn(ctx, holder, func(c *gotgproto.Client) (int, error) {
+					return asGuard(ctx, taskID, func(gctx context.Context) (int, error) {
+						return asEnsureCaptionTopic(gctx, c.API(), asBotAPI(), t, dst, captTopicTitle, captTopicKey)
+					})
+				})
+				if terr != nil {
+					if isTransientConnErr(terr) {
+						connAbort = true
+					}
+					completed = false
+					errCount++
+					lastErr = terr.Error()
+					if ctx.Err() == nil && !isTransientConnErr(terr) {
+						if _, h := asIsFatalErr(terr); h != "" {
+							fatalHint = h
+						} else {
+							fatalHint = "Destination madhe caption topic banvta ala nahi — userbot/bot la 'Manage Topics' admin right ahe ka ani destination FORUM group ahe ka?"
+						}
+					}
+					break
+				}
+				destTopic = dt
+			}
+		}
+		if destTopic == 0 && mirror {
 			srcTopic = asMsgTopic(m)
 			if srcTopic > 1 {
 				asProgUpdate(taskID, func(p *asProgress) { p.Phase = "📂 Destination topic check/create hot ahe" })
@@ -1346,9 +1385,11 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 
 		// ── reply mapping ──
 		replyDest := 0
-		if rid := asRealReplyID(m); rid > 0 {
-			if d, ok := db.AutoSyncMapGet(t.ID, rid); ok && d > 0 {
-				replyDest = d
+		if captTopicKey == "" {
+			if rid := asRealReplyID(m); rid > 0 {
+				if d, ok := db.AutoSyncMapGet(t.ID, rid); ok && d > 0 {
+					replyDest = d
+				}
 			}
 		}
 
@@ -1427,11 +1468,19 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 				break
 			}
 			// destination topic delete zala asel — mapping kadhun topic parat banva, mag retry
-			if mirror && destTopic > 0 && asIsTopicGoneErr(sendErr) {
-				db.AutoSyncTopicDelete(t.ID, srcTopic)
-				if dt, terr := asEnsureTopic(ctx, holder.Get().API(), asBotAPI(), t, src, dst, srcTopic); terr == nil {
-					destTopic = dt
-					continue
+			if destTopic > 0 && asIsTopicGoneErr(sendErr) {
+				if captTopicKey != "" {
+					db.AutoSyncCaptionTopicDelete(t.ID, captTopicKey)
+					if dt, terr := asEnsureCaptionTopic(ctx, holder.Get().API(), asBotAPI(), t, dst, captTopicTitle, captTopicKey); terr == nil {
+						destTopic = dt
+						continue
+					}
+				} else if mirror {
+					db.AutoSyncTopicDelete(t.ID, srcTopic)
+					if dt, terr := asEnsureTopic(ctx, holder.Get().API(), asBotAPI(), t, src, dst, srcTopic); terr == nil {
+						destTopic = dt
+						continue
+					}
 				}
 			}
 			select {

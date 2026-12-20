@@ -182,6 +182,8 @@ type WebAutoSyncItem struct {
 	SessionKey    string           `json:"session_key"`
 	Mode          string           `json:"mode"`
 	MirrorTopics  bool             `json:"mirror_topics"`
+	TopicField    string           `json:"topic_field"`
+	TopicMaxWords int              `json:"topic_max_words"`
 	ScheduleTimes []string         `json:"schedule_times"`
 	Replaces      []db.ReplaceRule `json:"replaces"`
 	Enabled       bool             `json:"enabled"`
@@ -254,6 +256,8 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 			SessionKey:    t.SessionKey,
 			Mode:          t.Mode,
 			MirrorTopics:  t.MirrorTopics,
+			TopicField:    t.TopicField,
+			TopicMaxWords: t.TopicMaxWords,
 			ScheduleTimes: t.Times,
 			Replaces:      reps,
 			Enabled:       t.Enabled,
@@ -273,13 +277,19 @@ func WebGetAutoSyncProgress(taskIDHex string) string {
 	return asRenderProgress(taskIDHex, false)
 }
 
-func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey string) (*db.AutoSyncTask, error) {
+func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, topicField string, topicMaxWords int) (*db.AutoSyncTask, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("Sync %d", srcID)
 	}
 	if srcID == 0 || destID == 0 {
 		return nil, errors.New("source_id aani dest_id donhi have")
+	}
+	if srcID > 0 {
+		srcID = -1000000000000 - srcID
+	}
+	if destID > 0 {
+		destID = -1000000000000 - destID
 	}
 	times := parseScheduleTimesCSV(timesCSV)
 	if len(times) == 0 {
@@ -300,6 +310,8 @@ func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey st
 		OwnerID:       primaryAdminID(),
 		Mode:          "full",
 		MirrorTopics:  true,
+		TopicField:    strings.TrimSpace(topicField),
+		TopicMaxWords: topicMaxWords,
 		CreatedAt:     time.Now(),
 	}
 	if err := db.CreateAutoSyncTask(t); err != nil {
@@ -394,12 +406,15 @@ func WebDeleteAutoSync(taskIDHex string) error {
 	return db.DeleteAutoSyncTask(oid)
 }
 
-func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTopics bool) error {
+func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTopics bool, topicField string, topicMaxWords int) error {
 	oid, err := primitive.ObjectIDFromHex(taskIDHex)
 	if err != nil {
 		return errors.New("invalid task id")
 	}
-	fields := bson.M{"mirror_topics": mirrorTopics}
+	if topicMaxWords < 0 {
+		topicMaxWords = 0
+	}
+	fields := bson.M{"mirror_topics": mirrorTopics, "topic_field": strings.TrimSpace(topicField), "topic_max_words": topicMaxWords}
 	if strings.TrimSpace(name) != "" {
 		fields["name"] = strings.TrimSpace(name)
 	}
