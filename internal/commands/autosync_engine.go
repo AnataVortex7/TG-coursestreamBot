@@ -1509,7 +1509,19 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 		_ = db.SetAutoSyncFields(t.ID, bson.M{"last_msg_id": maxSeen})
 	}
 
+	// 📌 Source madhle pinned messages destination madhe pan pin (copy zalelya messages sathi)
+	pinNew, pinOff, pinNote := 0, 0, ""
+	if ctx.Err() == nil {
+		pinNew, pinOff, pinNote = asSyncPins(ctx, holder, t, src, dst)
+	}
+
 	status := fmt.Sprintf("✅ Copied: %d | ⏭ Skipped: %d | ❌ Errors: %d", copied, skipped, errCount)
+	if pinNew+pinOff > 0 {
+		status += fmt.Sprintf("\n📌 Pin sync: %d pin, %d unpin", pinNew, pinOff)
+	}
+	if pinNote != "" {
+		status += "\n" + pinNote
+	}
 	if remaining > 0 {
 		status += fmt.Sprintf(" | ⏳ Baki: %d (pudhchya run madhe)", remaining)
 	}

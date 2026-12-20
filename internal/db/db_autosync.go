@@ -37,6 +37,7 @@ type AutoSyncTask struct {
 	TotalCopied  int64              `bson:"total_copied"`
 	CreatedAt    time.Time          `bson:"created_at"`
 	IdemOnly     bool               `bson:"-"` // backfill: fakt idempotent rules (New madhe Old nasleli)
+	PinnedSrc    []int              `bson:"pinned_src"` // source msg IDs jyanna destination madhe pin kela ahe
 	Resume       bool               `bson:"resume"` // run adhura (restart/timeout/cap) — scheduler aapoaap continue karel
 }
 
