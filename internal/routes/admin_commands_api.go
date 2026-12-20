@@ -46,6 +46,9 @@ func registerAdminCommandsAPI(api *gin.RouterGroup) {
 	cmd.POST("/autosync/:id/reset", cmdResetAutoSync)
 	cmd.GET("/autosync/:id/progress", cmdProgressAutoSync)
 	cmd.DELETE("/autosync/:id", cmdDeleteAutoSync)
+	cmd.PUT("/autosync/:id/config", cmdUpdateAutoSyncConfig)
+	cmd.PUT("/autosync/:id/replaces", cmdSetAutoSyncReplaces)
+	cmd.GET("/userbots", cmdListUserbots)
 	cmd.POST("/backfill/start", cmdStartBackfill)
 	cmd.POST("/backfill/stop", cmdStopBackfill)
 
@@ -818,4 +821,42 @@ func cmdRemoveMember(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "message": msg})
+}
+
+
+func cmdListUserbots(c *gin.Context) {
+	c.JSON(http.StatusOK, commands.WebListUserbotSessions())
+}
+
+func cmdUpdateAutoSyncConfig(c *gin.Context) {
+	var req struct {
+		Name         string `json:"name"`
+		SessionKey   string `json:"session_key"`
+		Mode         string `json:"mode"`
+		MirrorTopics bool   `json:"mirror_topics"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	if err := commands.WebUpdateAutoSyncConfig(c.Param("id"), req.Name, req.SessionKey, req.Mode, req.MirrorTopics); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func cmdSetAutoSyncReplaces(c *gin.Context) {
+	var req struct {
+		Rules []db.ReplaceRule `json:"rules"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	if err := commands.WebSetAutoSyncReplaces(c.Param("id"), req.Rules); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

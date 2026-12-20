@@ -173,20 +173,54 @@ func WebClearReplaceRules() error {
 // ── 3. AutoSync & Replace Backfill ────────────────────────────────────────────
 
 type WebAutoSyncItem struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	SourceID      int64    `json:"source_id"`
-	SourceTitle   string   `json:"source_title"`
-	DestID        int64    `json:"dest_id"`
-	DestTitle     string   `json:"dest_title"`
-	SessionKey    string   `json:"session_key"`
-	ScheduleTimes []string `json:"schedule_times"`
-	Enabled       bool     `json:"enabled"`
-	LastMsgID     int      `json:"last_msg_id"`
-	TotalCopied   int64    `json:"total_copied"`
-	LastError     string   `json:"last_error"`
-	Running       bool     `json:"running"`
-	Progress      string   `json:"progress"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	SourceID      int64            `json:"source_id"`
+	SourceTitle   string           `json:"source_title"`
+	DestID        int64            `json:"dest_id"`
+	DestTitle     string           `json:"dest_title"`
+	SessionKey    string           `json:"session_key"`
+	Mode          string           `json:"mode"`
+	MirrorTopics  bool             `json:"mirror_topics"`
+	ScheduleTimes []string         `json:"schedule_times"`
+	Replaces      []db.ReplaceRule `json:"replaces"`
+	Enabled       bool             `json:"enabled"`
+	LastMsgID     int              `json:"last_msg_id"`
+	LastRunAt     string           `json:"last_run_at"`
+	TotalCopied   int64            `json:"total_copied"`
+	LastError     string           `json:"last_error"`
+	Resume        bool             `json:"resume"`
+	Running       bool             `json:"running"`
+	Progress      string           `json:"progress"`
+}
+
+type WebUserbotInfo struct {
+	Key       string `json:"key"`
+	Phone     string `json:"phone"`
+	FirstName string `json:"first_name"`
+	Username  string `json:"username"`
+	UserID    int64  `json:"user_id"`
+}
+
+func WebListUserbotSessions() []WebUserbotInfo {
+	docs, err := db.GetAllUserBotSessions()
+	if err != nil {
+		return []WebUserbotInfo{}
+	}
+	out := make([]WebUserbotInfo, 0, len(docs))
+	for _, d := range docs {
+		if d.Session == "" {
+			continue
+		}
+		out = append(out, WebUserbotInfo{
+			Key:       d.Key,
+			Phone:     d.Phone,
+			FirstName: d.FirstName,
+			Username:  d.Username,
+			UserID:    d.UserID,
+		})
+	}
+	return out
 }
 
 func WebListAutoSync() ([]WebAutoSyncItem, error) {
@@ -202,6 +236,14 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 		if running {
 			prog = asRenderProgress(hex, false)
 		}
+		lastRun := ""
+		if !t.LastRunAt.IsZero() {
+			lastRun = t.LastRunAt.Format("02 Jan 15:04")
+		}
+		reps := t.Replaces
+		if reps == nil {
+			reps = []db.ReplaceRule{}
+		}
 		out = append(out, WebAutoSyncItem{
 			ID:            hex,
 			Name:          t.Name,
@@ -210,11 +252,16 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 			DestID:        t.DestChat,
 			DestTitle:     t.DestTitle,
 			SessionKey:    t.SessionKey,
+			Mode:          t.Mode,
+			MirrorTopics:  t.MirrorTopics,
 			ScheduleTimes: t.Times,
+			Replaces:      reps,
 			Enabled:       t.Enabled,
 			LastMsgID:     t.LastMsgID,
+			LastRunAt:     lastRun,
 			TotalCopied:   t.TotalCopied,
 			LastError:     t.LastStatus,
+			Resume:        t.Resume,
 			Running:       running,
 			Progress:      prog,
 		})
@@ -345,6 +392,35 @@ func WebDeleteAutoSync(taskIDHex string) error {
 		return errors.New("invalid task id")
 	}
 	return db.DeleteAutoSyncTask(oid)
+}
+
+func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTopics bool) error {
+	oid, err := primitive.ObjectIDFromHex(taskIDHex)
+	if err != nil {
+		return errors.New("invalid task id")
+	}
+	fields := bson.M{"mirror_topics": mirrorTopics}
+	if strings.TrimSpace(name) != "" {
+		fields["name"] = strings.TrimSpace(name)
+	}
+	if strings.TrimSpace(sessionKey) != "" {
+		fields["session_key"] = strings.TrimSpace(sessionKey)
+	}
+	if mode == "fast" || mode == "full" {
+		fields["mode"] = mode
+	}
+	return db.SetAutoSyncFields(oid, fields)
+}
+
+func WebSetAutoSyncReplaces(taskIDHex string, rules []db.ReplaceRule) error {
+	oid, err := primitive.ObjectIDFromHex(taskIDHex)
+	if err != nil {
+		return errors.New("invalid task id")
+	}
+	if rules == nil {
+		rules = []db.ReplaceRule{}
+	}
+	return db.SetAutoSyncFields(oid, bson.M{"replaces": rules})
 }
 
 func WebStartBackfill(scope, mode string) (string, bool) {
