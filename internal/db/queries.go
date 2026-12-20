@@ -433,6 +433,9 @@ func grantAccessUntil(userID, courseID primitive.ObjectID, adminTelegramID int64
 	opts := options.Update().SetUpsert(true)
 	_, err := ColAccess.UpdateOne(ctx, filter, update, opts)
 	invalidateAccessCache(userID, courseID)
+	if err == nil && OnAccessGranted != nil {
+		go OnAccessGranted(userID, courseID) // course chat join option user la dakhvaycha (commands set karto)
+	}
 	return err
 }
 

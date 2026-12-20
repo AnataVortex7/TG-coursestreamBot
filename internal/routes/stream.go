@@ -55,6 +55,10 @@ func handlePublicStream(c *gin.Context) {
 	if channelID == 0 {
 		// Existing: worker bot + LOG_CHANNEL
 		worker := bot.GetNextWorker()
+		if worker == nil || worker.Client == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Streaming worker unavailable. Please retry shortly."})
+			return
+		}
 		file, err = utils.FileFromMessage(c, worker.Client, messageID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load file."})

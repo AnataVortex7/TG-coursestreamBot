@@ -63,13 +63,14 @@ func GetTGMessageInChannel(ctx context.Context, client *gotgproto.Client, messag
 	if err != nil {
 		return nil, err
 	}
-	messages := res.(*tg.MessagesChannelMessages)
-	message := messages.Messages[0]
-	if _, ok := message.(*tg.Message); ok {
-		return message.(*tg.Message), nil
-	} else {
-		return nil, fmt.Errorf("this file was deleted")
+	messages, ok := res.(*tg.MessagesChannelMessages)
+	if !ok || len(messages.Messages) == 0 {
+		return nil, fmt.Errorf("message %d not found in channel %d", messageID, channelID)
 	}
+	if msg, ok := messages.Messages[0].(*tg.Message); ok {
+		return msg, nil
+	}
+	return nil, fmt.Errorf("this file was deleted")
 }
 
 func FileFromMedia(media tg.MessageMediaClass) (*types.File, error) {
@@ -166,8 +167,8 @@ func FileFromMessageInChannel(ctx context.Context, client *gotgproto.Client, mes
 	if err != nil {
 		return nil, err
 	}
-	messages := res.(*tg.MessagesChannelMessages)
-	if len(messages.Messages) == 0 {
+	messages, ok := res.(*tg.MessagesChannelMessages)
+	if !ok || len(messages.Messages) == 0 {
 		return nil, fmt.Errorf("message %d not found in channel %d", messageID, channelID)
 	}
 	message, ok := messages.Messages[0].(*tg.Message)
@@ -284,7 +285,11 @@ func ForwardMessages(ctx *ext.Context, fromChatId, toChatId int64, messageID int
 	if err != nil {
 		return nil, err
 	}
-	return update.(*tg.Updates), nil
+	u, ok := update.(*tg.Updates)
+	if !ok {
+		return nil, fmt.Errorf("unexpected forward response type %T", update)
+	}
+	return u, nil
 }
 
 var floodWaitRe = regexp.MustCompile(`FLOOD_WAIT\D*(\d+)`)

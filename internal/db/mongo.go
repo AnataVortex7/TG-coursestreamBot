@@ -429,6 +429,18 @@ func createIndexes() {
 	// user_messages: user chya messages lavkar fetch karayla (newest first)
 	ensureIndex(ctx, ColUserMessages, bson.D{{Key: "user_id", Value: 1}}, false)
 	ensureIndex(ctx, ColUserMessages, bson.D{{Key: "sent_at", Value: -1}}, false)
+
+	// userbotdl_msgmap, userbotdl_summaries, lecture_msg_map, pending_course_sends
+	ensureCompoundIndex(ctx, Database.Collection("userbotdl_msgmap"),
+		bson.D{{Key: "src_chat_id", Value: 1}, {Key: "dest_chat_id", Value: 1}, {Key: "src_msg_id", Value: 1}}, true)
+	ensureCompoundIndex(ctx, Database.Collection("userbotdl_summaries"),
+		bson.D{{Key: "src_chat_id", Value: 1}, {Key: "dest_chat_id", Value: 1}, {Key: "src_msg_id", Value: 1}}, true)
+	ensureCompoundIndex(ctx, Database.Collection("userbotdl_summaries"),
+		bson.D{{Key: "dest_chat_id", Value: 1}, {Key: "dest_msg_id", Value: 1}}, false)
+	ensureCompoundIndex(ctx, Database.Collection("lecture_msg_map"),
+		bson.D{{Key: "user_id", Value: 1}, {Key: "course_id", Value: 1}, {Key: "chat_id", Value: 1}, {Key: "bot_id", Value: 1}, {Key: "lecture_msg_id", Value: 1}}, true)
+	ensureCompoundIndex(ctx, Database.Collection("pending_course_sends"),
+		bson.D{{Key: "user_id", Value: 1}, {Key: "course_id", Value: 1}}, true)
 }
 
 func ensureIndex(ctx context.Context, col *mongo.Collection, keys bson.D, unique bool) {

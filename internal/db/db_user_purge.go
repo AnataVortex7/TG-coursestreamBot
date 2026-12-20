@@ -69,6 +69,7 @@ func PurgeUserCompletely(u *User) (map[string]int64, error) {
 		"tg_login_tokens",
 		"user_messages",
 		"pending_course_sends",
+		"lecture_msg_map",
 	}
 	for _, name := range byUserID {
 		n, err := deleteManyIn(name, bson.M{"user_id": u.ID})
@@ -139,6 +140,14 @@ func PurgeUserCompletely(u *User) (map[string]int64, error) {
 			errs = append(errs, fmt.Sprintf("pending_deletes: %v", err))
 		} else if n > 0 {
 			counts["pending_deletes"] = n
+		}
+
+		// contact gate first-contact record — re-register kelyavar stale state rahu naye
+		n, err = deleteManyIn("gate_contacts", bson.M{"tg_id": u.TelegramID})
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("gate_contacts: %v", err))
+		} else if n > 0 {
+			counts["gate_contacts"] = n
 		}
 	}
 

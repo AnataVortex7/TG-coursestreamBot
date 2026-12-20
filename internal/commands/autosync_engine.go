@@ -158,7 +158,7 @@ func asClientForKey(ctx context.Context, key string) (*gotgproto.Client, error) 
 		}
 		return reviveUserbot(ctx, id)
 	}
-	// system (main) userbot
+	// system (main) userbot — ping fail zalas tar ReconnectSystemUserbot ne kharokhar reconnect
 	for i := 0; i < 3; i++ {
 		var c *gotgproto.Client
 		if GetLiveUserbotClient != nil {
@@ -169,6 +169,11 @@ func asClientForKey(ctx context.Context, key string) (*gotgproto.Client, error) 
 		}
 		if c != nil && pingUserbot(ctx, c) {
 			return c, nil
+		}
+		if ReconnectSystemUserbot != nil {
+			if fresh, rErr := ReconnectSystemUserbot(); rErr == nil && fresh != nil && pingUserbot(ctx, fresh) {
+				return fresh, nil
+			}
 		}
 		select {
 		case <-time.After(5 * time.Second):
@@ -187,6 +192,7 @@ type asChat struct {
 	Forum     bool
 	Broadcast bool
 	CanPost   bool
+	BotAdmin  bool // creator/admin (jya client ne resolve kela tyachya drishtine)
 	Username  string
 	Input     *tg.InputChannel
 	Peer      *tg.InputPeerChannel
@@ -201,6 +207,7 @@ func asFromChannel(c *tg.Channel) *asChat {
 		Forum:     c.Forum,
 		Broadcast: c.Broadcast,
 		CanPost:   c.Creator || hasAdmin || !c.Broadcast,
+		BotAdmin:  c.Creator || hasAdmin,
 		Input:     &tg.InputChannel{ChannelID: c.ID, AccessHash: c.AccessHash},
 		Peer:      &tg.InputPeerChannel{ChannelID: c.ID, AccessHash: c.AccessHash},
 	}
@@ -1515,7 +1522,19 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 		pinNew, pinOff, pinNote = asSyncPins(ctx, holder, t, src, dst)
 	}
 
+	// ✏️🗑 Source madhle edit / delete destination madhe sync (shevtche N messages)
+	edNew, edDel, edNote := 0, 0, ""
+	if ctx.Err() == nil {
+		edNew, edDel, edNote = asSyncEditsDeletes(ctx, holder, t, src, dst)
+	}
+
 	status := fmt.Sprintf("✅ Copied: %d | ⏭ Skipped: %d | ❌ Errors: %d", copied, skipped, errCount)
+	if edNew+edDel > 0 {
+		status += fmt.Sprintf("\n✏️ Edit sync: %d edited, %d deleted", edNew, edDel)
+	}
+	if edNote != "" {
+		status += "\n" + edNote
+	}
 	if pinNew+pinOff > 0 {
 		status += fmt.Sprintf("\n📌 Pin sync: %d pin, %d unpin", pinNew, pinOff)
 	}

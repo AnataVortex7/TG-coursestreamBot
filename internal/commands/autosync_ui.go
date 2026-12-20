@@ -63,6 +63,7 @@ type asWizard struct {
 	sessionKey string
 	sessionLbl string
 	chats      []*asChat
+	dstChats   []*asChat // bot admin/owner asleli chats (destination list)
 	src, dst   *asChat
 	mirror     bool
 	mode       string
@@ -203,6 +204,9 @@ func handleAutoSyncWizard(ctx *ext.Context, u *ext.Update) error {
 	if w == nil || !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
 		return dispatcher.ContinueGroups
 	}
+	if getNCWizard(senderID) != nil {
+		return dispatcher.ContinueGroups // navin channel/group wizard chalu ahe — tyacha reply to handle karel
+	}
 	text := strings.TrimSpace(msg.Text)
 	low := strings.ToLower(text)
 	if low == "/cancel" || low == "cancel" {
@@ -252,6 +256,102 @@ func asPromptSource(ctx *ext.Context, u *ext.Update, w *asWizard, which string) 
 	}
 	sb.WriteString(asWizardCancelHint())
 	reply(ctx, u, sb.String())
+}
+
+// asEnterDest — destination step: bot admin/owner asleli sagle chats chi yadi (+ 0 = navin banva).
+func asEnterDest(ctx *ext.Context, u *ext.Update, cctx context.Context, w *asWizard) {
+	reply(ctx, u, "⏳ Bot jithe admin/owner ahe te channels/groups shodhat ahe...")
+	var extra []int64
+	for _, c := range w.chats {
+		extra = append(extra, c.ID)
+	}
+	w.dstChats = botAdminChats(cctx, extra)
+	w.step = asStepDest
+	var sb strings.Builder
+	sb.WriteString("📥 DESTINATION select kara (jithe messages takaychet)\n🤝 Fakt jithe BOT admin/owner ahe te chats:\n\n")
+	shown := w.dstChats
+	if len(shown) > 60 {
+		shown = shown[:60]
+	}
+	if len(shown) == 0 {
+		sb.WriteString("(Ekahi sapadla nahi.)\n")
+	}
+	for i, c := range shown {
+		sb.WriteString(asChatLine(i+1, c) + "\n")
+	}
+	sb.WriteString("\n✏️ Yadi madhla number pathva\n🆕 0 = Navin channel/group banva (same kiva dusra userbot account select karta yeil)\n🔎 Yadit nasel tar Chat ID type kara (bot admin/owner asava; ek vela takla ki kayam yadit yeil)")
+	sb.WriteString(asWizardCancelHint())
+	reply(ctx, u, sb.String())
+}
+
+// asPickDest — yadi number kiva Chat ID (bot kadun resolve, bot admin asava).
+func asPickDest(cctx context.Context, w *asWizard, text string) (*asChat, error) {
+	text = strings.TrimSpace(text)
+	if n, err := strconv.Atoi(text); err == nil && len(text) <= 3 {
+		shown := w.dstChats
+		if len(shown) > 60 {
+			shown = shown[:60]
+		}
+		if n >= 1 && n <= len(shown) {
+			return shown[n-1], nil
+		}
+		return nil, fmt.Errorf("yadit %d number nahi", n)
+	}
+	v, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || v == 0 {
+		return nil, fmt.Errorf("number kiva valid Chat ID pathva")
+	}
+	c, err := asResolveViaBot(cctx, normChatID(v))
+	if err != nil {
+		return nil, err
+	}
+	if c.BotAdmin {
+		db.BotChatPut(c.ID, c.Title) // pudhchya veli yadit disel
+	}
+	return c, nil
+}
+
+// asAfterDest — destination nivadlyavar pudhcha step (topics / mode).
+func asAfterDest(ctx *ext.Context, u *ext.Update, w *asWizard, c *asChat) {
+	if w.src != nil && c.ID == w.src.ID {
+		reply(ctx, u, "❌ Source ani Destination same nako. Dusra pathva:")
+		return
+	}
+	w.dst = c
+	warn := ""
+	if !c.CanPost {
+		warn = "\n⚠️ Bot ya channel madhe admin nahi — post fail hoil."
+	}
+	if w.src.Forum && c.Forum {
+		w.step = asStepTopics
+		reply(ctx, u, fmt.Sprintf("✅ Destination: %s%s\n\n🗂 Source madhe TOPICS ahet ani destination pan forum ahe.\nSame topics destination madhe aapoaap banvun, message tya topic madhe takaycha?\n\n1 = Ho (topics mirror kara)\n2 = Nahi (sagle ekach thikani)%s", c.Title, warn, asWizardCancelHint()))
+		return
+	}
+	w.mirror = false
+	extra := ""
+	if w.src.Forum && !c.Forum {
+		extra = "\nℹ️ Source forum ahe pan destination forum nahi — topics mirror honar nahit (sagle ekach thikani jatil)."
+	}
+	w.step = asStepMode
+	reply(ctx, u, fmt.Sprintf("✅ Destination: %s%s%s\n\n%s", c.Title, warn, extra, asModePrompt()))
+}
+
+// asStartNewDest — "0": destination sathi navin channel/group banvaycha (newchat wizard embedded). Complete zala ki aaplyaaap destination set.
+func asStartNewDest(ctx *ext.Context, u *ext.Update, senderID int64, w *asWizard) {
+	ncBegin(ctx, u, senderID, w.sessionKey, func(c2 *ext.Context, u2 *ext.Update, chat *asChat) {
+		cctx, cancel := context.WithTimeout(asBaseCtx(), 60*time.Second)
+		defer cancel()
+		bc, err := asResolveViaBot(cctx, chat.ID)
+		if err != nil || !bc.BotAdmin {
+			reply(c2, u2, "⚠️ Chat banla pan bot tyat admin nahi — destination mhanun nivadta yet nahi. Dusra select kara (number / Chat ID) kiva 0.")
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		touchASWizard(w)
+		w.dstChats = append(w.dstChats, bc)
+		asAfterDest(c2, u2, w, bc)
+	})
 }
 
 // asPickChat — number (yadi) kiva Chat ID.
@@ -360,36 +460,19 @@ func asWizardStep(ctx *ext.Context, u *ext.Update, senderID int64, w *asWizard, 
 			return
 		}
 		w.src = c
-		w.step = asStepDest
-		asPromptSource(ctx, u, w, "dst")
+		asEnterDest(ctx, u, cctx, w)
 
 	case asStepDest:
-		c, err := asPickChat(cctx, w, text, true)
+		if text == "0" {
+			asStartNewDest(ctx, u, senderID, w)
+			return
+		}
+		c, err := asPickDest(cctx, w, text)
 		if err != nil {
 			reply(ctx, u, "❌ "+err.Error()+"\nPunha pathva:")
 			return
 		}
-		if w.src != nil && c.ID == w.src.ID {
-			reply(ctx, u, "❌ Source ani Destination same nako. Dusra pathva:")
-			return
-		}
-		w.dst = c
-		warn := ""
-		if !c.CanPost {
-			warn = "\n⚠️ Bot ya channel madhe admin nahi — post fail hoil."
-		}
-		if w.src.Forum && c.Forum {
-			w.step = asStepTopics
-			reply(ctx, u, fmt.Sprintf("✅ Destination: %s%s\n\n🗂 Source madhe TOPICS ahet ani destination pan forum ahe.\nSame topics destination madhe aapoaap banvun, message tya topic madhe takaycha?\n\n1 = Ho (topics mirror kara)\n2 = Nahi (sagle ekach thikani)%s", c.Title, warn, asWizardCancelHint()))
-			return
-		}
-		w.mirror = false
-		extra := ""
-		if w.src.Forum && !c.Forum {
-			extra = "\nℹ️ Source forum ahe pan destination forum nahi — topics mirror honar nahit (sagle ekach thikani jatil)."
-		}
-		w.step = asStepMode
-		reply(ctx, u, fmt.Sprintf("✅ Destination: %s%s%s\n\n%s", c.Title, warn, extra, asModePrompt()))
+		asAfterDest(ctx, u, w, c)
 
 	case asStepTopics:
 		switch strings.ToLower(text) {
@@ -833,7 +916,7 @@ func init() {
 	}})
 
 	categories = append(categories, category{"autosync", "🔁 Auto Sync (Channel → Channel)", []string{
-		"autosync", "asprogress", "asadd", "asaccount", "asrun", "astoggle", "astimes", "asreplace", "asreset", "asdel",
+		"autosync", "asprogress", "asadd", "asaccount", "newchat", "botchats", "addchat", "asrun", "astoggle", "astimes", "asreplace", "asreset", "asdel",
 	}})
 }
 

@@ -30,6 +30,7 @@ var (
 )
 
 var GetLiveUserbotClient func() *gotgproto.Client
+var ReconnectSystemUserbot func() (*gotgproto.Client, error)
 
 // GetDownloadBotForChannel — bot pool (MultiTokens) मधून round-robin एक worker
 // निवडतो आणि त्याच worker च्या स्वतःच्या client/PeerStorage मधून त्या channel

@@ -428,6 +428,7 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 
 	// ── GitHub Actions workspaces (auto start/stop watermark workers) ───
 	registerGHWorkersAdmin(api)
+	registerAdminCommandsAPI(api)
 }
 
 // GET /api/admin/settings/colab
@@ -716,6 +717,8 @@ func adminSendCourseToUser(c *gin.Context) {
 	}
 	var req struct {
 		CourseID string `json:"course_id"`
+		From     int    `json:"from"`
+		To       int    `json:"to"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.CourseID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Course select kara"})
@@ -726,7 +729,12 @@ func adminSendCourseToUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid course ID"})
 		return
 	}
-	res, err := commands.SendCourseToUser(userID, courseID)
+	var res *commands.SendCourseResult
+	if req.From > 0 || req.To > 0 {
+		res, err = commands.SendCourseRange(userID, courseID, req.From, req.To)
+	} else {
+		res, err = commands.SendCourseToUser(userID, courseID)
+	}
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

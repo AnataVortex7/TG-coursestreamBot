@@ -76,11 +76,21 @@ func pingUserbot(ctx context.Context, c *gotgproto.Client) bool {
 	return err == nil
 }
 
+// isUsingSystemUserbot — admin impersonate karat nasel tar system (global) userbot vaparla jato.
+func isUsingSystemUserbot(senderID int64) bool {
+	if !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+		return false
+	}
+	_, impersonating := AdminImpersonateStore.Load(senderID)
+	return !impersonating
+}
+
 // reviveUserbot — jivant (ping pass hanara) userbot client dete. Marlela cached client asel tar
-// cache madhun kadhun (Stop karun) navin banavto. Admin cha live client asel tar to
-// bot.UserBot kadun parat ghetla jato (reconnect/replace zalyavar navin client miltoy).
+// cache madhun kadhun (Stop karun) navin banavto; admin cha system userbot marla asel tar
+// ReconnectSystemUserbot() ne kharokhar reconnect karto.
 func reviveUserbot(ctx context.Context, senderID int64) (*gotgproto.Client, error) {
 	key := effectiveUserbotKey(senderID)
+	sysUB := isUsingSystemUserbot(senderID)
 	var lastErr error
 	for i := 0; i < 5; i++ {
 		if ctx.Err() != nil {
@@ -91,9 +101,27 @@ func reviveUserbot(ctx context.Context, senderID int64) (*gotgproto.Client, erro
 			if pingUserbot(ctx, c) {
 				return c, nil
 			}
-			// cached client marla aahe — kadhun taka, pudhchya loop madhe navin banel
-			dropUserbotClient(key)
-			lastErr = errors.New("userbot client respond karat nahi (ping fail)")
+			if sysUB && ReconnectSystemUserbot != nil {
+				if fresh, rErr := ReconnectSystemUserbot(); rErr == nil && fresh != nil && pingUserbot(ctx, fresh) {
+					return fresh, nil
+				} else if rErr != nil {
+					lastErr = rErr
+				} else {
+					lastErr = errors.New("system userbot reconnect ping fail")
+				}
+			} else {
+				// per-user cached client marla aahe — kadhun taka, pudhchya loop madhe navin banel
+				dropUserbotClient(key)
+				lastErr = errors.New("userbot client respond karat nahi (ping fail)")
+			}
+		} else if sysUB && ReconnectSystemUserbot != nil {
+			if fresh, rErr := ReconnectSystemUserbot(); rErr == nil && fresh != nil && pingUserbot(ctx, fresh) {
+				return fresh, nil
+			} else if rErr != nil {
+				lastErr = rErr
+			} else {
+				lastErr = err
+			}
 		} else {
 			lastErr = err
 		}

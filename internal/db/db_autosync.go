@@ -346,3 +346,36 @@ func AutoSyncTopicPut(taskID primitive.ObjectID, srcTopic, destTopic int) error 
 	)
 	return err
 }
+
+// AutoSyncRecent — edit/delete sync sathi: shevtche copy zalele (placeholder nahi) messages, navin pasun junya kade.
+type AutoSyncRecent struct {
+	Src      int `bson:"src_msg_id"`
+	Dest     int `bson:"dest_msg_id"`
+	EditDate int `bson:"edit_date"`
+}
+
+func AutoSyncMapRecent(taskID primitive.ObjectID, limit int) []AutoSyncRecent {
+	ctx, cancel := Ctx()
+	defer cancel()
+	cur, err := colAutoSyncMap().Find(ctx,
+		bson.M{"task_id": taskID, "dest_msg_id": bson.M{"$gt": 0}, "placeholder": bson.M{"$ne": true}},
+		options.Find().SetSort(bson.D{{Key: "src_msg_id", Value: -1}}).SetLimit(int64(limit)),
+	)
+	if err != nil {
+		return nil
+	}
+	defer cur.Close(ctx)
+	var out []AutoSyncRecent
+	_ = cur.All(ctx, &out)
+	return out
+}
+
+// AutoSyncMapSetEdit — source cha edit_date jo destination la already lagu kelay.
+func AutoSyncMapSetEdit(taskID primitive.ObjectID, srcMsg, editDate int) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, _ = colAutoSyncMap().UpdateOne(ctx,
+		bson.M{"task_id": taskID, "src_msg_id": srcMsg},
+		bson.M{"$set": bson.M{"edit_date": editDate}},
+	)
+}

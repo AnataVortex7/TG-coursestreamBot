@@ -224,6 +224,16 @@
       <div class="nav-item" id="nav-tglogin" onclick="goto('tglogin',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>Account Login
       </div>
+      <div class="nav-section">Bot Commands</div>
+      <div class="nav-item" id="nav-botcontrols" onclick="goto('botcontrols',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>Bot Controls
+      </div>
+      <div class="nav-item" id="nav-autosync" onclick="goto('autosync',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>AutoSync
+      </div>
+      <div class="nav-item" id="nav-chatsguard" onclick="goto('chatsguard',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Chats &amp; Guard
+      </div>
       <div class="nav-section">System</div>
       <div class="nav-item" id="nav-sessions" onclick="goto('sessions',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Sessions
@@ -268,6 +278,9 @@
             <div class="quick-btn" onclick="goto('access',document.getElementById('nav-access'))"><div class="qi">🔑</div>Grant Access</div>
             <div class="quick-btn" onclick="goto('sessions',document.getElementById('nav-sessions'))"><div class="qi">💀</div>Kill Session</div>
             <div class="quick-btn" onclick="goto('urlmonitor',document.getElementById('nav-urlmonitor'))"><div class="qi">🔗</div>URL Monitor</div>
+            <div class="quick-btn" onclick="goto('botcontrols',document.getElementById('nav-botcontrols'))"><div class="qi">🎛️</div>Bot Controls</div>
+            <div class="quick-btn" onclick="goto('autosync',document.getElementById('nav-autosync'))"><div class="qi">🔄</div>AutoSync</div>
+            <div class="quick-btn" onclick="goto('chatsguard',document.getElementById('nav-chatsguard'))"><div class="qi">🛡️</div>Chats &amp; Guard</div>
             <div class="quick-btn" onclick="loadStats();toast('✅ Refresh kele!')"><div class="qi">🔄</div>Refresh</div>
           </div>
         </div>
@@ -853,6 +866,312 @@
       <button class="btn" onclick="closeFolderModal()">Cancel</button>
       <button class="btn btn-primary" id="folder-modal-save" onclick="saveFolder()">💾 Save Folder</button>
     </div>
+
+    <!-- BOT CONTROLS & TELEGRAM COMMANDS -->
+    <div class="page" id="page-botcontrols">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🎛️ Bot Controls &amp; Commands</div>
+          <div class="page-sub">Sarv Telegram admin commands directly website varun control kara</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadBotControls()">🔄 Refresh</button>
+      </div>
+
+      <!-- Live Toggles -->
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-title">⚡ Live Bot &amp; Watermark Toggles</div>
+        <div id="bc-toggles-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px">
+          <div style="color:#888">⏳ Loading settings...</div>
+        </div>
+      </div>
+
+      <!-- Watermark / SendChannel / UserbotLog / Thumbnail -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
+        <div class="card">
+          <div class="card-title">💧 Watermark &amp; Channels</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Watermark Text (/setwatermark)</label>
+            <div style="display:flex;gap:8px">
+              <input type="text" id="bc-wm-text" placeholder="e.g. @YourChannel" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveWatermark()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearWatermark()">Clear</button>
+            </div>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Send Channel ID (/setsendchannel)</label>
+            <div style="display:flex;gap:8px">
+              <input type="number" id="bc-send-ch" placeholder="-1001234567890" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveSendChannel()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearSendChannel()">Clear</button>
+            </div>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Userbot Log Group ID (/setuserbotlog)</label>
+            <div style="display:flex;gap:8px">
+              <input type="number" id="bc-ublog-ch" placeholder="-1001234567890" style="flex:1"/>
+              <button class="btn btn-primary btn-sm" onclick="bcSaveUBLog()">Save</button>
+              <button class="btn btn-danger btn-sm" onclick="bcClearUBLog()">Clear</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">📸 Video Thumbnail (/setthumbnail)</div>
+          <div style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <img id="bc-thumb-preview" src="" alt="Thumbnail" style="width:96px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #333;display:none"/>
+            <div id="bc-thumb-none" style="font-size:13px;color:#888">No thumbnail set</div>
+          </div>
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input type="file" id="bc-thumb-file" accept="image/*" style="max-width:220px"/>
+            <button class="btn btn-primary btn-sm" onclick="bcUploadThumb()">Upload</button>
+            <button class="btn btn-danger btn-sm" onclick="bcClearThumb()">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Caption Replace Rules -->
+      <div class="card" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div class="card-title" style="margin:0">📝 Caption Replace Rules (/setreplace)</div>
+          <button class="btn btn-danger btn-sm" onclick="bcClearReplaceRules()">🗑 Clear All Rules</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">
+          <input type="text" id="bc-rep-old" placeholder="Old text (find)" style="flex:1;min-width:150px"/>
+          <input type="text" id="bc-rep-new" placeholder="New text (empty = delete)" style="flex:1;min-width:150px"/>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin:0">
+            <input type="checkbox" id="bc-rep-line"/> Line mode
+          </label>
+          <button class="btn btn-primary btn-sm" onclick="bcAddReplaceRule()">➕ Add Rule</button>
+        </div>
+        <div id="bc-rep-list" style="margin-top:12px"></div>
+      </div>
+
+      <!-- UserbotDL & Media Tools -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div class="card-title" style="margin:0">📥 Userbot DL (/userbotdl)</div>
+            <span id="bc-ubdl-active" style="font-size:12px;color:#60a5fa"></span>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Source Chat ID (-100...)</label>
+            <input type="number" id="bc-ubdl-chat" placeholder="-1001234567890"/>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Start Msg</label><input type="number" id="bc-ubdl-start" placeholder="1"/></div>
+            <div class="form-row"><label>End Msg</label><input type="number" id="bc-ubdl-end" placeholder="50"/></div>
+            <div class="form-row"><label>Topic (opt)</label><input type="number" id="bc-ubdl-topic" placeholder="0"/></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn btn-primary btn-sm" onclick="bcStartUBDL()">▶ Start DL</button>
+            <button class="btn btn-danger btn-sm" onclick="bcStopUBDL()">⏹ Stop All DL</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🔗 Admin Stream Link (/adminstream)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+            <div class="form-row"><label>Message ID *</label><input type="number" id="bc-as-msgid" placeholder="1234"/></div>
+            <div class="form-row"><label>Channel ID (opt)</label><input type="number" id="bc-as-chid" placeholder="0 = LOG_CHANNEL"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcGenAdminStream()">Generate Link</button>
+          <div id="bc-as-out" style="margin-top:10px;font-size:12px;word-break:break-all"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🎬 Bulk Add Videos (/addvideo) &amp; Daily Limit (/setdlimit)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Course</label>
+            <select id="bc-course-sel"></select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Start Msg ID</label><input type="number" id="bc-av-start" placeholder="10"/></div>
+            <div class="form-row"><label>End Msg ID</label><input type="number" id="bc-av-end" placeholder="50"/></div>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <label>Base Caption</label>
+            <input type="text" id="bc-av-cap" placeholder="Lecture"/>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="bcAddVideos()">➕ Add Videos</button>
+          <div style="display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);align-items:center">
+            <input type="number" id="bc-dlimit-val" placeholder="Daily limit (0=unlimited)" style="flex:1"/>
+            <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="bcSetDLimit()">Set Daily Limit</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">📤 Send Course Range (/sendcourse)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>User</label>
+            <select id="bc-sc-user"></select>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <label>Course</label>
+            <select id="bc-sc-course"></select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>From Lecture (opt)</label><input type="number" id="bc-sc-from" placeholder="1"/></div>
+            <div class="form-row"><label>To Lecture (opt)</label><input type="number" id="bc-sc-to" placeholder="all"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="bcSendCourseRange()">📨 Send to User</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AUTOSYNC & BACKFILL -->
+    <div class="page" id="page-autosync">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🔄 AutoSync &amp; Backfill</div>
+          <div class="page-sub">/autosync, /asadd, /asrun, /astoggle, /astimes, /asreset, /asdel, /asfixrules</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadAutoSync()">🔄 Refresh</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
+        <div class="card">
+          <div class="card-title">➕ Add AutoSync Task (/asadd)</div>
+          <div class="form-row" style="margin-top:10px"><label>Task Name</label><input type="text" id="as-name" placeholder="e.g. MPSC Batch Sync"/></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Source Chat ID *</label><input type="number" id="as-src" placeholder="-100..."/></div>
+            <div class="form-row"><label>Dest Chat ID *</label><input type="number" id="as-dest" placeholder="-100..."/></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="form-row"><label>Times (IST, comma)</label><input type="text" id="as-times" value="09:00, 21:00"/></div>
+            <div class="form-row"><label>Session Key</label><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="asCreateTask()">➕ Create Task</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🛠️ Replace Rules Backfill (/asfixrules)</div>
+          <div style="font-size:12px;color:#888;margin-top:6px">Destination channels madhlya junya messages var navin replace rules apply kara.</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+            <div class="form-row"><label>Scope (all or task ID)</label><input type="text" id="bf-scope" value="all"/></div>
+            <div class="form-row"><label>Mode</label>
+              <select id="bf-mode">
+                <option value="fast">fast (edit captions)</option>
+                <option value="reupload">reupload (full media)</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn btn-primary btn-sm" onclick="bfStartRun()">▶ Start Backfill</button>
+            <button class="btn btn-danger btn-sm" onclick="bfStopRun()">⏹ Stop Backfill</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">📋 AutoSync Tasks</div>
+        <div id="as-list" style="margin-top:12px;overflow-x:auto">Loading...</div>
+      </div>
+    </div>
+
+    <!-- CHATS, INVITES & USER GUARD -->
+    <div class="page" id="page-chatsguard">
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div class="page-title">🛡️ Chats, Invites &amp; User Guard</div>
+          <div class="page-sub">/blockuser, /unblockuser, /suspicious, /kill, /clearchat, /settg, /unlinktg, /newchat, /linkchat, /invite, /members</div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadChatsGuard()">🔄 Refresh</button>
+      </div>
+
+      <!-- User Guard Controls -->
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-title">🛡️ User Guard, Device Kill, ClearChat &amp; Telegram Link</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px">
+          <div class="form-row"><label>Select User</label><select id="cg-user-sel"></select></div>
+          <div class="form-row"><label>Course (for ClearChat, opt)</label><select id="cg-course-clear"><option value="">All Courses</option></select></div>
+          <div class="form-row"><label>Block Days (0=perm)</label><input type="number" id="cg-block-days" value="7"/></div>
+          <div class="form-row"><label>Block Reason</label><input type="text" id="cg-block-reason" placeholder="Suspicious activity"/></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="cgUserInfo()">👁 Full Info</button>
+          <button class="btn btn-danger btn-sm" onclick="cgBlockUser()">🚫 Block</button>
+          <button class="btn btn-primary btn-sm" onclick="cgUnblockUser()">✅ Unblock</button>
+          <button class="btn btn-danger btn-sm" onclick="cgKillDevice()">💀 Kill Device &amp; Sessions</button>
+          <button class="btn btn-sm" style="background:#f59e0b;color:#000" onclick="cgClearChat()">🧹 Clear Bot Chat</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);align-items:center">
+          <input type="number" id="cg-tg-id" placeholder="Telegram ID (e.g. 987654321)" style="max-width:240px"/>
+          <button class="btn btn-primary btn-sm" onclick="cgSetTG()">🔗 Link TG (/settg)</button>
+          <button class="btn btn-danger btn-sm" onclick="cgUnlinkTG()">🔓 Unlink TG (/unlinktg)</button>
+        </div>
+        <pre id="cg-user-info-out" style="display:none;margin-top:12px;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;max-height:220px;overflow:auto"></pre>
+      </div>
+
+      <!-- Suspicious Users -->
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-title">⚠️ Suspicious / Guarded Users (/suspicious)</div>
+        <div id="cg-suspicious-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+      </div>
+
+      <!-- Bot Chats & New Chat & Course Chat Links -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px">
+        <div class="card">
+          <div class="card-title">💬 Bot Chats (/botchats, /addchat)</div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <input type="number" id="cg-bc-id" placeholder="-100..." style="flex:1"/>
+            <input type="text" id="cg-bc-title" placeholder="Title" style="flex:1"/>
+            <button class="btn btn-primary btn-sm" onclick="cgAddBotChat()">➕ Add</button>
+          </div>
+          <div id="cg-botchats-list" style="margin-top:10px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🆕 Create New TG Channel/Group (/newchat)</div>
+          <div class="form-row" style="margin-top:10px"><label>Title *</label><input type="text" id="cg-nc-title" placeholder="Course Private Group"/></div>
+          <div class="form-row" style="margin-top:8px"><label>About</label><input type="text" id="cg-nc-about" placeholder="Description"/></div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:13px">
+            <label><input type="checkbox" id="cg-nc-group"/> Supergroup</label>
+            <label><input type="checkbox" id="cg-nc-protect" checked/> Protect</label>
+            <label><input type="checkbox" id="cg-nc-hide" checked/> Hide History</label>
+            <label><input type="checkbox" id="cg-nc-addbot" checked/> Add Bot Admin</label>
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateNewChat()">✨ Create Chat</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🔗 Course Linked Chats (/linkchat, /unlinkchat)</div>
+          <div class="form-row" style="margin-top:10px">
+            <label>Course</label>
+            <select id="cg-cc-course" onchange="cgLoadCourseChats()"></select>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input type="number" id="cg-cc-chatid" placeholder="Chat ID (-100...)" style="flex:1"/>
+            <input type="text" id="cg-cc-title" placeholder="Title" style="flex:1"/>
+            <button class="btn btn-primary btn-sm" onclick="cgLinkCourseChat()">Link</button>
+          </div>
+          <div id="cg-coursechats-list" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <!-- Course Invites & Members -->
+      <div class="card" style="margin-bottom:18px">
+        <div class="card-title">🎟️ Generate Course Invite (/invite)</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:10px">
+          <div class="form-row"><label>Course</label><select id="cg-inv-course"></select></div>
+          <div class="form-row"><label>Student TG ID *</label><input type="number" id="cg-inv-tg" placeholder="987654321"/></div>
+          <div class="form-row"><label>Link Expiry (hrs)</label><input type="number" id="cg-inv-hrs" value="24"/></div>
+          <div class="form-row"><label>Member Days (0=course)</label><input type="number" id="cg-inv-days" value="0"/></div>
+        </div>
+        <button class="btn btn-primary btn-sm" style="margin-top:10px" onclick="cgCreateInvite()">🎟️ Generate Invite</button>
+        <pre id="cg-inv-out" style="display:none;margin-top:10px;background:#0f172a;color:#a7f3d0;padding:10px;border-radius:8px;font-size:12px;white-space:pre-wrap"></pre>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px">
+        <div class="card">
+          <div class="card-title">📜 Recent Invites (/invites)</div>
+          <div id="cg-invites-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+        </div>
+        <div class="card">
+          <div class="card-title">👥 Active Chat Members (/members)</div>
+          <div id="cg-members-list" style="margin-top:10px;overflow-x:auto">Loading...</div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1050,6 +1369,9 @@ function goto(name, el) {
   if (name==='stats')       loadDetailStats();
   if (name==='access')      { loadUsers(); loadCourses(); }
   if (name==='tglogin')     loadTGStatus();
+  if (name==='botcontrols') loadBotControls();
+  if (name==='autosync')    loadAutoSync();
+  if (name==='chatsguard')  loadChatsGuard();
   if (name==='broadcast')   { loadAnnouncements(); loadCoursesForBroadcast(); }
   if (name==='workers')     { loadColabToggles(); loadGH(); loadWorkers(); loadLiveStreams(); startLiveStreamRefresh(); }
   else stopLiveStreamRefresh();
@@ -2789,6 +3111,468 @@ async function loadLiveStreams() {
     box.innerHTML = '<div style="padding:16px;color:#f87171">❌ ' + e.message + '</div>';
   }
 }
+// ═══════════════════════════════════════════════════════════════════════════════
+// WEB ADMIN COMMANDS BRIDGE (Bot Controls, AutoSync, Chats & Guard)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+async function ensureUsersAndCourses() {
+  if (!cachedUsers || !cachedUsers.length) {
+    try { cachedUsers = await api('/users') || []; } catch {}
+  }
+  if (!cachedCourses || !cachedCourses.length) {
+    try { cachedCourses = await api('/courses') || []; } catch {}
+  }
+}
+
+function fillSelectsWithCourses(ids, includeEmptyLabel) {
+  const opts = (includeEmptyLabel ? `<option value="">${esc(includeEmptyLabel)}</option>` : '') +
+    (cachedCourses || []).map(c => `<option value="${esc(c.id || c._id)}">${esc(c.title)}</option>`).join('');
+  ids.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = opts; });
+}
+
+function fillSelectsWithUsers(ids) {
+  const opts = (cachedUsers || []).map(u => `<option value="${esc(u.id || u._id)}">${esc(u.full_name || u.username)} (${esc(u.mobile || u.email || u.username)})</option>`).join('');
+  ids.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = opts; });
+}
+
+// ── 1. Bot Controls ───────────────────────────────────────────────────────────
+async function loadBotControls() {
+  await ensureUsersAndCourses();
+  fillSelectsWithCourses(['bc-course-sel', 'bc-sc-course']);
+  fillSelectsWithUsers(['bc-sc-user']);
+  try {
+    const s = await api('/cmd/settings');
+    renderBotToggles(s);
+    document.getElementById('bc-wm-text').value = s.watermark_text || '';
+    document.getElementById('bc-send-ch').value = s.send_channel_id || '';
+    document.getElementById('bc-ublog-ch').value = s.userbot_log_group_id || '';
+    document.getElementById('bc-ubdl-active').textContent = s.active_userbotdl_jobs > 0 ? `🟢 ${s.active_userbotdl_jobs} running` : 'Idle';
+    const img = document.getElementById('bc-thumb-preview');
+    const none = document.getElementById('bc-thumb-none');
+    if (s.has_thumbnail) {
+      img.src = '/api/admin/cmd/thumbnail?t=' + Date.now();
+      img.style.display = 'block';
+      none.style.display = 'none';
+    } else {
+      img.style.display = 'none';
+      none.style.display = 'block';
+    }
+  } catch (e) { toast('Settings load failed: ' + e.message, 'error'); }
+  loadReplaceRules();
+}
+
+function renderBotToggles(s) {
+  const items = [
+    { key: 'registration_open', label: 'User Registration', sub: '/regopen • /regclose', val: !!s.registration_open, onTxt: 'OPEN', offTxt: 'CLOSED' },
+    { key: 'offline_watermark', label: 'Offline Watermark', sub: '/offlinewmon • /offlinewmoff', val: !!s.offline_watermark, onTxt: 'ON', offTxt: 'OFF' },
+    { key: 'colab_stop', label: 'Colab Worker Stop', sub: (s.colab_online ? '🟢 Online' : '🔴 Offline') + ' • ' + (s.colab_last_poll_ago || 'never'), val: !!s.colab_stop_requested, onTxt: 'STOPPING', offTxt: 'RUNNING', invert: true },
+    { key: 'colab_disable_ubdl', label: 'Disable Colab UserbotDL', sub: '/colabubdloff • /colabubdlon', val: !!s.colab_disable_ubdl, onTxt: 'DISABLED', offTxt: 'ENABLED', invert: true },
+    { key: 'colab_disable_nonwm', label: 'Disable Colab Non-WM', sub: '/colabnonwmoff • /colabnonwmon', val: !!s.colab_disable_nonwm, onTxt: 'DISABLED', offTxt: 'ENABLED', invert: true }
+  ];
+  document.getElementById('bc-toggles-grid').innerHTML = items.map(it => {
+    const good = it.invert ? !it.val : it.val;
+    const badgeColor = good ? '#10b981' : '#ef4444';
+    return `<div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.02);display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div>
+        <div style="font-weight:600;font-size:13px">${esc(it.label)}</div>
+        <div style="font-size:11px;color:#888;margin-top:2px">${esc(it.sub)}</div>
+      </div>
+      <button class="btn btn-sm" style="background:${badgeColor};color:#fff;min-width:86px" onclick="bcToggle('${it.key}', ${!it.val})">${it.val ? it.onTxt : it.offTxt}</button>
+    </div>`;
+  }).join('');
+}
+
+async function bcToggle(key, value) {
+  try {
+    const r = await api('/cmd/toggle', { method: 'POST', body: JSON.stringify({ key, value }) });
+    if (r.settings) renderBotToggles(r.settings);
+    toast('Updated ' + key);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function bcSaveWatermark() {
+  const text = document.getElementById('bc-wm-text').value.trim();
+  try { await api('/cmd/watermark', { method: 'POST', body: JSON.stringify({ text }) }); toast('Watermark saved'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcClearWatermark() {
+  try { await api('/cmd/watermark', { method: 'POST', body: JSON.stringify({ text: '' }) }); document.getElementById('bc-wm-text').value = ''; toast('Watermark cleared'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcSaveSendChannel() {
+  const chat_id = parseInt(document.getElementById('bc-send-ch').value || '0', 10);
+  try { await api('/cmd/sendchannel', { method: 'POST', body: JSON.stringify({ chat_id }) }); toast('Send channel saved'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcClearSendChannel() {
+  try { await api('/cmd/sendchannel', { method: 'POST', body: JSON.stringify({ chat_id: 0 }) }); document.getElementById('bc-send-ch').value = ''; toast('Send channel cleared'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcSaveUBLog() {
+  const chat_id = parseInt(document.getElementById('bc-ublog-ch').value || '0', 10);
+  try { await api('/cmd/userbotlog', { method: 'POST', body: JSON.stringify({ chat_id }) }); toast('Userbot log group saved'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcClearUBLog() {
+  try { await api('/cmd/userbotlog', { method: 'POST', body: JSON.stringify({ chat_id: 0 }) }); document.getElementById('bc-ublog-ch').value = ''; toast('Userbot log group cleared'); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function bcUploadThumb() {
+  const inp = document.getElementById('bc-thumb-file');
+  if (!inp.files || !inp.files[0]) return toast('Image file select kara', 'error');
+  const fd = new FormData();
+  fd.append('file', inp.files[0]);
+  try {
+    const res = await fetch('/api/admin/cmd/thumbnail', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': getCsrfToken() },
+      body: fd
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Upload failed');
+    toast('Thumbnail uploaded');
+    loadBotControls();
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcClearThumb() {
+  try { await api('/cmd/thumbnail', { method: 'POST', body: JSON.stringify({ clear: true }) }); toast('Thumbnail cleared'); loadBotControls(); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function loadReplaceRules() {
+  try {
+    const rules = await api('/cmd/replace') || [];
+    const box = document.getElementById('bc-rep-list');
+    if (!rules.length) { box.innerHTML = '<div style="color:#888;font-size:13px">No replace rules set.</div>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th>#</th><th>Old</th><th>New</th><th>Mode</th><th>Action</th></tr></thead><tbody>` +
+      rules.map((r, i) => `<tr>
+        <td>${i + 1}</td>
+        <td><code>${esc(r.old || r.Old)}</code></td>
+        <td><code>${esc(r.new || r.New || '(delete)')}</code></td>
+        <td>${(r.line || r.Line) ? 'Line' : 'Inline'}</td>
+        <td><button class="btn btn-danger btn-sm" onclick="bcDelReplaceRule(${i + 1})">🗑</button></td>
+      </tr>`).join('') + '</tbody></table>';
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcAddReplaceRule() {
+  const oldStr = document.getElementById('bc-rep-old').value;
+  const newStr = document.getElementById('bc-rep-new').value;
+  const line = document.getElementById('bc-rep-line').checked;
+  try {
+    await api('/cmd/replace', { method: 'POST', body: JSON.stringify({ old: oldStr, new: newStr, line }) });
+    document.getElementById('bc-rep-old').value = '';
+    document.getElementById('bc-rep-new').value = '';
+    toast('Replace rule added');
+    loadReplaceRules();
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcDelReplaceRule(idx) {
+  try { await api('/cmd/replace/' + idx, { method: 'DELETE' }); toast('Rule deleted'); loadReplaceRules(); } catch (e) { toast(e.message, 'error'); }
+}
+async function bcClearReplaceRules() {
+  if (!confirm('Sarv replace rules delete karayche ka?')) return;
+  try { await api('/cmd/replace', { method: 'DELETE' }); toast('All rules cleared'); loadReplaceRules(); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function bcStartUBDL() {
+  const chat_id = parseInt(document.getElementById('bc-ubdl-chat').value || '0', 10);
+  const start_msg = parseInt(document.getElementById('bc-ubdl-start').value || '0', 10);
+  const end_msg = parseInt(document.getElementById('bc-ubdl-end').value || '0', 10);
+  const topic_id = parseInt(document.getElementById('bc-ubdl-topic').value || '0', 10);
+  try {
+    const r = await api('/cmd/userbotdl/start', { method: 'POST', body: JSON.stringify({ chat_id, start_msg, end_msg, topic_id }) });
+    toast(r.message || 'UserbotDL started');
+    loadBotControls();
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcStopUBDL() {
+  try {
+    const r = await api('/cmd/userbotdl/stop', { method: 'POST' });
+    toast(`Stopped ${r.stopped || 0} job(s)`);
+    loadBotControls();
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcGenAdminStream() {
+  const msg_id = parseInt(document.getElementById('bc-as-msgid').value || '0', 10);
+  const channel_id = parseInt(document.getElementById('bc-as-chid').value || '0', 10);
+  try {
+    const r = await api('/cmd/adminstream', { method: 'POST', body: JSON.stringify({ msg_id, channel_id }) });
+    document.getElementById('bc-as-out').innerHTML = `<a href="${esc(r.url)}" target="_blank" style="color:#60a5fa">${esc(r.url)}</a> <button class="btn btn-sm" onclick="navigator.clipboard.writeText('${esc(r.url)}');toast('Copied!')">📋 Copy</button>`;
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcAddVideos() {
+  const course_id = document.getElementById('bc-course-sel').value;
+  const start_id = parseInt(document.getElementById('bc-av-start').value || '0', 10);
+  const end_id = parseInt(document.getElementById('bc-av-end').value || '0', 10);
+  const caption = document.getElementById('bc-av-cap').value;
+  try {
+    const r = await api('/cmd/addvideo', { method: 'POST', body: JSON.stringify({ course_id, start_id, end_id, caption }) });
+    toast(`Inserted ${r.inserted}, skipped ${r.skipped}`);
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcSetDLimit() {
+  const course_id = document.getElementById('bc-course-sel').value;
+  const limit = parseInt(document.getElementById('bc-dlimit-val').value || '0', 10);
+  try {
+    await api('/cmd/setdlimit', { method: 'POST', body: JSON.stringify({ course_id, limit }) });
+    toast('Daily limit updated');
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function bcSendCourseRange() {
+  const uid = document.getElementById('bc-sc-user').value;
+  const course_id = document.getElementById('bc-sc-course').value;
+  const from = parseInt(document.getElementById('bc-sc-from').value || '0', 10);
+  const to = parseInt(document.getElementById('bc-sc-to').value || '0', 10);
+  try {
+    const r = await api(`/users/${encodeURIComponent(uid)}/send-course`, { method: 'POST', body: JSON.stringify({ course_id, from, to }) });
+    toast(r.queued ? `Queued (${r.lectures} lectures)` : `Sending ${r.lectures} lectures!`);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// ── 2. AutoSync & Backfill ────────────────────────────────────────────────────
+async function loadAutoSync() {
+  try {
+    const list = await api('/cmd/autosync') || [];
+    const box = document.getElementById('as-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888">No AutoSync tasks yet.</div>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th>Name</th><th>Source → Dest</th><th>Times (IST)</th><th>Cursor / Copied</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
+      list.map(t => `<tr>
+        <td><b>${esc(t.name)}</b><div style="font-size:11px;color:#888">${esc(t.session_key)}</div></td>
+        <td style="font-size:12px">${esc(t.source_id)} → ${esc(t.dest_id)}</td>
+        <td style="font-size:12px">${esc((t.schedule_times || []).join(', '))}</td>
+        <td style="font-size:12px">Msg #${t.last_msg_id} / ${t.total_copied} copied</td>
+        <td>${t.running ? '<span style="color:#60a5fa">⏳ Running</span>' : (t.enabled ? '<span style="color:#10b981">ON</span>' : '<span style="color:#ef4444">OFF</span>')}${t.last_error ? `<div style="font-size:11px;color:#f59e0b">${esc(t.last_error)}</div>` : ''}</td>
+        <td style="display:flex;gap:4px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" onclick="asRun('${esc(t.id)}')">▶ Run</button>
+          <button class="btn btn-sm" style="background:#6366f1;color:#fff" onclick="asToggle('${esc(t.id)}')">${t.enabled ? 'Pause' : 'Enable'}</button>
+          <button class="btn btn-sm" onclick="asEditTimes('${esc(t.id)}','${esc((t.schedule_times||[]).join(','))}')">🕒</button>
+          <button class="btn btn-sm" onclick="asReset('${esc(t.id)}')">↺</button>
+          <button class="btn btn-sm" onclick="asProgress('${esc(t.id)}')">📊</button>
+          <button class="btn btn-danger btn-sm" onclick="asDel('${esc(t.id)}')">🗑</button>
+        </td>
+      </tr>`).join('') + '</tbody></table>';
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function asCreateTask() {
+  const body = {
+    name: document.getElementById('as-name').value.trim(),
+    source_id: parseInt(document.getElementById('as-src').value || '0', 10),
+    dest_id: parseInt(document.getElementById('as-dest').value || '0', 10),
+    times: document.getElementById('as-times').value.trim(),
+    session_key: document.getElementById('as-sess').value.trim()
+  };
+  try { await api('/cmd/autosync', { method: 'POST', body: JSON.stringify(body) }); toast('AutoSync task created'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); }
+}
+async function asRun(id) { try { await api('/cmd/autosync/' + id + '/run', { method: 'POST' }); toast('AutoSync started'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); } }
+async function asToggle(id) { try { await api('/cmd/autosync/' + id + '/toggle', { method: 'POST' }); toast('Toggled'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); } }
+async function asEditTimes(id, cur) {
+  const times = prompt('IST Times (comma separated, e.g. 09:00, 21:00):', cur);
+  if (times === null) return;
+  try { await api('/cmd/autosync/' + id + '/times', { method: 'PUT', body: JSON.stringify({ times }) }); toast('Times updated'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); }
+}
+async function asReset(id) {
+  const v = prompt('Reset cursor to message ID (0 = from start):', '0');
+  if (v === null) return;
+  try { await api('/cmd/autosync/' + id + '/reset', { method: 'POST', body: JSON.stringify({ cursor: parseInt(v || '0', 10) }) }); toast('Cursor reset'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); }
+}
+async function asProgress(id) {
+  try { const r = await api('/cmd/autosync/' + id + '/progress'); alert(r.progress || 'No active progress'); } catch (e) { toast(e.message, 'error'); }
+}
+async function asDel(id) {
+  if (!confirm('AutoSync task delete karaycha ka?')) return;
+  try { await api('/cmd/autosync/' + id, { method: 'DELETE' }); toast('Deleted'); loadAutoSync(); } catch (e) { toast(e.message, 'error'); }
+}
+async function bfStartRun() {
+  const scope = document.getElementById('bf-scope').value.trim() || 'all';
+  const mode = document.getElementById('bf-mode').value;
+  try { const r = await api('/cmd/backfill/start', { method: 'POST', body: JSON.stringify({ scope, mode }) }); toast(r.message || 'Backfill started'); } catch (e) { toast(e.message, 'error'); }
+}
+async function bfStopRun() {
+  try { const r = await api('/cmd/backfill/stop', { method: 'POST' }); toast(r.message || 'Backfill stopped'); } catch (e) { toast(e.message, 'error'); }
+}
+
+// ── 3. Chats, Invites & Guard ─────────────────────────────────────────────────
+async function loadChatsGuard() {
+  await ensureUsersAndCourses();
+  fillSelectsWithUsers(['cg-user-sel']);
+  fillSelectsWithCourses(['cg-course-clear'], 'All Courses');
+  fillSelectsWithCourses(['cg-cc-course', 'cg-inv-course']);
+  cgLoadSuspicious();
+  cgLoadBotChats();
+  cgLoadCourseChats();
+  cgLoadInvites();
+  cgLoadMembers();
+}
+
+async function cgUserInfo() {
+  const uid = document.getElementById('cg-user-sel').value;
+  try {
+    const r = await api('/cmd/guard/user/' + encodeURIComponent(uid));
+    const pre = document.getElementById('cg-user-info-out');
+    pre.textContent = JSON.stringify(r, null, 2);
+    pre.style.display = 'block';
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function cgBlockUser() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  const days = parseInt(document.getElementById('cg-block-days').value || '0', 10);
+  const reason = document.getElementById('cg-block-reason').value.trim();
+  try { await api('/cmd/guard/block', { method: 'POST', body: JSON.stringify({ user_id, days, reason }) }); toast('User blocked'); cgLoadSuspicious(); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgUnblockUser() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  try { await api('/cmd/guard/unblock', { method: 'POST', body: JSON.stringify({ user_id }) }); toast('User unblocked'); cgLoadSuspicious(); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgKillDevice() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  try { await api('/cmd/guard/kill', { method: 'POST', body: JSON.stringify({ user_id }) }); toast('Device & sessions killed'); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgClearChat() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  const course_id = document.getElementById('cg-course-clear').value;
+  try { const r = await api('/cmd/guard/clearchat', { method: 'POST', body: JSON.stringify({ user_id, course_id }) }); toast(`Deleted ${r.deleted} msgs (failed ${r.failed})`); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgSetTG() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  const telegram_id = parseInt(document.getElementById('cg-tg-id').value || '0', 10);
+  try { await api('/cmd/guard/settg', { method: 'POST', body: JSON.stringify({ user_id, telegram_id }) }); toast('Telegram ID linked'); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgUnlinkTG() {
+  const user_id = document.getElementById('cg-user-sel').value;
+  try { await api('/cmd/guard/unlinktg', { method: 'POST', body: JSON.stringify({ user_id }) }); toast('Telegram ID unlinked'); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function cgLoadSuspicious() {
+  try {
+    const list = await api('/cmd/guard/suspicious') || [];
+    const box = document.getElementById('cg-suspicious-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:13px">No suspicious or blocked users.</div>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th>User ID</th><th>Blocked</th><th>Score / Flags</th><th>Reason</th><th>Action</th></tr></thead><tbody>` +
+      list.map(g => {
+        const uid = g.user_id || g.UserID || '';
+        const blocked = g.blocked || g.Blocked;
+        return `<tr>
+          <td style="font-size:12px"><code>${esc(uid)}</code></td>
+          <td>${blocked ? '<span style="color:#ef4444">BLOCKED</span>' : '<span style="color:#f59e0b">WATCH</span>'}</td>
+          <td style="font-size:12px">${g.score || g.Score || 0}</td>
+          <td style="font-size:12px">${esc(g.block_reason || g.BlockReason || '')}</td>
+          <td><button class="btn btn-primary btn-sm" onclick="api('/cmd/guard/unblock',{method:'POST',body:JSON.stringify({user_id:'${esc(uid)}'})}).then(()=>{toast('Unblocked');cgLoadSuspicious();})">Unblock</button></td>
+        </tr>`;
+      }).join('') + '</tbody></table>';
+  } catch (e) { document.getElementById('cg-suspicious-list').innerHTML = esc(e.message); }
+}
+
+async function cgLoadBotChats() {
+  try {
+    const list = await api('/cmd/botchats') || [];
+    const box = document.getElementById('cg-botchats-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No bot chats registered.</div>'; return; }
+    box.innerHTML = list.map(c => {
+      const id = c.chat_id || c.ChatID;
+      const title = c.title || c.Title || id;
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:12px">
+        <span><b>${esc(title)}</b> <code>${esc(id)}</code></span>
+        <button class="btn btn-danger btn-sm" onclick="api('/cmd/botchats/${esc(id)}',{method:'DELETE'}).then(()=>{toast('Removed');cgLoadBotChats();})">🗑</button>
+      </div>`;
+    }).join('');
+  } catch {}
+}
+async function cgAddBotChat() {
+  const chat_id = parseInt(document.getElementById('cg-bc-id').value || '0', 10);
+  const title = document.getElementById('cg-bc-title').value.trim();
+  try { await api('/cmd/botchats', { method: 'POST', body: JSON.stringify({ chat_id, title }) }); toast('Bot chat saved'); cgLoadBotChats(); } catch (e) { toast(e.message, 'error'); }
+}
+async function cgCreateNewChat() {
+  const body = {
+    title: document.getElementById('cg-nc-title').value.trim(),
+    about: document.getElementById('cg-nc-about').value.trim(),
+    is_group: document.getElementById('cg-nc-group').checked,
+    protect: document.getElementById('cg-nc-protect').checked,
+    hide: document.getElementById('cg-nc-hide').checked,
+    add_bot: document.getElementById('cg-nc-addbot').checked,
+    session_key: 'main'
+  };
+  try {
+    const r = await api('/cmd/newchat', { method: 'POST', body: JSON.stringify(body) });
+    toast('Chat created: ' + (r.chat_id || 'OK'));
+    cgLoadBotChats();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function cgLoadCourseChats() {
+  const cid = document.getElementById('cg-cc-course').value;
+  if (!cid) return;
+  try {
+    const list = await api('/cmd/coursechats/' + encodeURIComponent(cid)) || [];
+    const box = document.getElementById('cg-coursechats-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No chats linked to this course.</div>'; return; }
+    box.innerHTML = list.map(c => {
+      const chid = c.chat_id || c.ChatID;
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-size:12px">
+        <span><b>${esc(c.title || c.Title || chid)}</b> <code>${esc(chid)}</code></span>
+        <button class="btn btn-danger btn-sm" onclick="api('/cmd/coursechats/unlink',{method:'POST',body:JSON.stringify({course_id:'${esc(cid)}',chat_id:${chid}})}).then(()=>{toast('Unlinked');cgLoadCourseChats();})">Unlink</button>
+      </div>`;
+    }).join('');
+  } catch {}
+}
+async function cgLinkCourseChat() {
+  const course_id = document.getElementById('cg-cc-course').value;
+  const chat_id = parseInt(document.getElementById('cg-cc-chatid').value || '0', 10);
+  const title = document.getElementById('cg-cc-title').value.trim();
+  try { await api('/cmd/coursechats/link', { method: 'POST', body: JSON.stringify({ course_id, chat_id, title }) }); toast('Linked'); cgLoadCourseChats(); } catch (e) { toast(e.message, 'error'); }
+}
+
+async function cgCreateInvite() {
+  const body = {
+    course_id: document.getElementById('cg-inv-course').value,
+    student_tg: parseInt(document.getElementById('cg-inv-tg').value || '0', 10),
+    hours: parseInt(document.getElementById('cg-inv-hrs').value || '24', 10),
+    member_days: parseInt(document.getElementById('cg-inv-days').value || '0', 10)
+  };
+  try {
+    const r = await api('/cmd/invites', { method: 'POST', body: JSON.stringify(body) });
+    const pre = document.getElementById('cg-inv-out');
+    pre.textContent = r.message || 'Done';
+    pre.style.display = 'block';
+    toast('Invite created');
+    cgLoadInvites();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function cgLoadInvites() {
+  try {
+    const list = await api('/cmd/invites') || [];
+    const box = document.getElementById('cg-invites-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No invites.</div>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th>Student TG</th><th>Status</th><th>Link</th><th>Action</th></tr></thead><tbody>` +
+      list.slice(0, 25).map(inv => {
+        const id = inv.id || inv.ID || inv._id;
+        const st = inv.status || inv.Status;
+        const link = inv.invite_link || inv.InviteLink || '';
+        return `<tr>
+          <td style="font-size:12px">${esc(inv.student_tg || inv.StudentTG)}</td>
+          <td style="font-size:12px">${esc(st)}</td>
+          <td style="font-size:11px;max-width:160px;overflow:hidden;text-overflow:ellipsis">${link ? `<a href="${esc(link)}" target="_blank" style="color:#60a5fa">${esc(link)}</a>` : '-'}</td>
+          <td>${st === 'active' ? `<button class="btn btn-danger btn-sm" onclick="api('/cmd/invites/${esc(id)}/revoke',{method:'POST'}).then(()=>{toast('Revoked');cgLoadInvites();})">Revoke</button>` : '-'}</td>
+        </tr>`;
+      }).join('') + '</tbody></table>';
+  } catch {}
+}
+
+async function cgLoadMembers() {
+  try {
+    const list = await api('/cmd/members') || [];
+    const box = document.getElementById('cg-members-list');
+    if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No active members.</div>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th>Student TG</th><th>Chat</th><th>Actions</th></tr></thead><tbody>` +
+      list.slice(0, 30).map(m => {
+        const id = m.id || m.ID || m._id;
+        return `<tr>
+          <td style="font-size:12px">${esc(m.student_tg || m.StudentTG)}</td>
+          <td style="font-size:12px">${esc(m.chat_title || m.ChatTitle || m.chat_id || m.ChatID)}</td>
+          <td style="display:flex;gap:4px">
+            <button class="btn btn-primary btn-sm" onclick="const d=prompt('Extend days:','30');if(d)api('/cmd/members/${esc(id)}/extend',{method:'POST',body:JSON.stringify({days:parseInt(d,10)})}).then(()=>{toast('Extended');cgLoadMembers();})">+Days</button>
+            <button class="btn btn-danger btn-sm" onclick="if(confirm('Remove member?'))api('/cmd/members/${esc(id)}/remove',{method:'POST'}).then(()=>{toast('Removed');cgLoadMembers();})">Remove</button>
+          </td>
+        </tr>`;
+      }).join('') + '</tbody></table>';
+  } catch {}
+}
+
 </script>
 </body>
 </html>

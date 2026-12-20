@@ -3706,6 +3706,7 @@ func prepareMessage(
 
 	var uploadedFile tg.InputFileClass
 	var colabSent bool
+	var colabSentMsgID int
 	var pm_tempPath string // non-watermark path sathi FFmpeg thumb fallback
 
 	koyebURLCheck := os.Getenv("KOYEB_URL")
@@ -3780,7 +3781,7 @@ func prepareMessage(
 			uLogAccessHash = chPeer.AccessHash
 		}
 
-		uploadedFile, colabSent, err = downloadWatermarkAndReupload(
+		uploadedFile, colabSent, colabSentMsgID, err = downloadWatermarkAndReupload(
 			stallCtx,
 			upCtx,
 			userbotClient,
@@ -3869,6 +3870,11 @@ func prepareMessage(
 	if colabSent {
 		if pm_tempPath != "" {
 			os.Remove(pm_tempPath)
+		}
+		if sendChannelPeer != nil && colabSentMsgID > 0 {
+			if mErr := db.SaveUserbotMsgMap(chatIDRaw, msgID, sendChannelPeer.ChannelID, colabSentMsgID); mErr != nil {
+				utils.Logger.Warn("msgmap save failed (colab)", zap.Error(mErr))
+			}
 		}
 		return &preparedMessage{colabSent: true}, nil
 	}
@@ -4023,11 +4029,13 @@ func sendPreparedMessage(
 		// aslyamule ha block la reach hoch nahi).
 		if len(thumbSrc) == 0 && pm.tempVideoPath != "" {
 			thumbPath := pm.tempVideoPath + "_thumb.jpg"
-			// Video duration probe
-			durOut, _ := exec.Command("ffprobe", "-v", "error",
+			// Video duration probe (with timeout so corrupt media can't hang worker)
+			pCtx, pCancel := context.WithTimeout(bgCtx, 30*time.Second)
+			durOut, _ := exec.CommandContext(pCtx, "ffprobe", "-v", "error",
 				"-show_entries", "format=duration",
 				"-of", "default=noprint_wrappers=1:nokey=1",
 				pm.tempVideoPath).Output()
+			pCancel()
 			var seekSec int = 5
 			if d, err := strconv.ParseFloat(strings.TrimSpace(string(durOut)), 64); err == nil && d > 0 {
 				seekSec = int(d * 0.2)
@@ -4035,12 +4043,14 @@ func sendPreparedMessage(
 					seekSec = 1
 				}
 			}
-			extractErr := exec.Command("ffmpeg",
+			eCtx, eCancel := context.WithTimeout(bgCtx, 60*time.Second)
+			extractErr := exec.CommandContext(eCtx, "ffmpeg",
 				"-ss", strconv.Itoa(seekSec),
 				"-i", pm.tempVideoPath,
 				"-vframes", "1",
 				"-q:v", "2",
 				"-y", thumbPath).Run()
+			eCancel()
 			if extractErr == nil {
 				if data, readErr := os.ReadFile(thumbPath); readErr == nil && len(data) > 0 {
 					thumbSrc = data
@@ -4279,7 +4289,7 @@ func downloadWatermarkAndReupload(
 	userbotLogAccessHash int64,
 	userbotLogTopicID int,
 	caption string,
-) (tg.InputFileClass, bool, error) {
+) (tg.InputFileClass, bool, int, error) {
 
 	// ── Colab Queue: KOYEB_URL set asel tar ───────────────────────────────
 	koyebURL := os.Getenv("KOYEB_URL")
@@ -4292,7 +4302,7 @@ func downloadWatermarkAndReupload(
 		// ── Download to local disk first to avoid proxy timeouts (HF 60s timeout) ──
 		tmpFile, err := os.CreateTemp("", "colab-pre-*.tmp")
 		if err != nil {
-			return nil, false, fmt.Errorf("temp file create failed: %w", err)
+			return nil, false, 0, fmt.Errorf("temp file create failed: %w", err)
 		}
 		tmpPath := tmpFile.Name()
 		defer os.Remove(tmpPath)
@@ -4354,7 +4364,7 @@ func downloadWatermarkAndReupload(
 		}
 		tmpFile.Close()
 		if err != nil {
-			return nil, false, fmt.Errorf("pre-download failed: %w", err)
+			return nil, false, 0, fmt.Errorf("pre-download failed: %w", err)
 		}
 
 		editProgress(fmt.Sprintf(
@@ -4404,12 +4414,12 @@ func downloadWatermarkAndReupload(
 			// offline राहिला तरी job wmqueue मध्ये जिवंत राहतो आणि परत
 			// online झाल्यावर resume होतो. फक्त bot/process shutdown
 			// (bgCtx-कार्यान्वित) झाल्यास थांबावं.
-			success, jobErr, _, _ := wmqueue.WaitForDone(context.Background(), jobID)
+			success, jobErr, colabSentID, _ := wmqueue.WaitForDone(context.Background(), jobID)
 			if success {
 				// Colab ne FFmpeg karun, Telethon (bot_token, MTProto) ne
 				// directly target chat la file pathavli — Koyeb la file
-				// kadhich milat nahi, fakt status milto.
-				return nil, true, nil
+				// kadhich milat nahi, fakt status + sent_message_id milto.
+				return nil, true, colabSentID, nil
 			}
 
 			// Colab failed — no local fallback
@@ -4421,12 +4431,12 @@ func downloadWatermarkAndReupload(
 				"❌ Colab failed\n📄 `%s`\n📌 Msg: `%d`\n`%s`",
 				file.FileName, msgID, errMsg,
 			))
-			return nil, false, fmt.Errorf("colab watermark failed: %s", errMsg)
+			return nil, false, 0, fmt.Errorf("colab watermark failed: %s", errMsg)
 		}
 	}
 
 	// KOYEB_URL set nahi — Colab unavailable
-	return nil, false, fmt.Errorf("colab unavailable: KOYEB_URL not set")
+	return nil, false, 0, fmt.Errorf("colab unavailable: KOYEB_URL not set")
 }
 
 // ── getChannelPeerIfBotAdmin ──────────────────────────────────────────────────
@@ -4829,7 +4839,9 @@ func runLocalWatermarkFFmpeg(inputPath, outputPath, wmText string, editProgress 
 // ffprobe ने video duration (seconds) काढतो — ETA calculation साठी. Fail
 // झाल्यास 0 return करतो (caller ETA न दाखवता फक्त elapsed time दाखवतो).
 func getLocalVideoDuration(path string) float64 {
-	out, err := exec.Command("ffprobe", "-v", "error",
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error",
 		"-show_entries", "format=duration",
 		"-of", "default=noprint_wrappers=1:nokey=1", path,
 	).Output()

@@ -787,6 +787,11 @@ func renderCourseDetailView(chatID int64, courseID primitive.ObjectID) (string, 
 			&tg.KeyboardButtonCallback{Text: fmt.Sprintf("📥 पूर्ण Course Download करा (%d)", len(files)), Data: []byte("wc:dlcourse:" + courseID.Hex())},
 		}})
 	}
+	if len(ciCourseChats(course)) > 0 {
+		rows = append(rows, tg.KeyboardButtonRow{Buttons: []tg.KeyboardButtonClass{
+			&tg.KeyboardButtonCallback{Text: "🔗 Join Course Group", Data: []byte("joinc:" + courseID.Hex())},
+		}})
+	}
 	rows = append(rows, backOnlyRow("wc:root")...)
 	return fmt.Sprintf("✅ *%s*\n\n📂 Folder निवडा:", course.Title), &tg.ReplyInlineMarkup{Rows: rows}, nil
 }

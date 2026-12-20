@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"path"
 	"strings"
+	"sync"
 )
 
 var asPlaceholderB64 = map[string]string{
@@ -20,15 +21,23 @@ var asPlaceholderB64 = map[string]string{
 	"pdf":  "JVBERi0xLjEKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMjAwIDEwMF0+PmVuZG9iagp0cmFpbGVyPDwvUm9vdCAxIDAgUj4+CiUlRU9GCg==",
 }
 
-var asPlaceholderCache = map[string][]byte{}
+var (
+	asPlaceholderMu    sync.RWMutex
+	asPlaceholderCache = map[string][]byte{}
+)
 
 func asPlaceholderBytes(kind string) []byte {
-	if v, ok := asPlaceholderCache[kind]; ok {
+	asPlaceholderMu.RLock()
+	v, ok := asPlaceholderCache[kind]
+	asPlaceholderMu.RUnlock()
+	if ok {
 		return v
 	}
 	if s, ok := asPlaceholderB64[kind]; ok {
 		if raw, err := base64.StdEncoding.DecodeString(s); err == nil {
+			asPlaceholderMu.Lock()
 			asPlaceholderCache[kind] = raw
+			asPlaceholderMu.Unlock()
 			return raw
 		}
 	}

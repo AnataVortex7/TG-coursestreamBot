@@ -137,7 +137,7 @@ func SendCourseRange(userID, courseID primitive.ObjectID, from, to int) (*SendCo
 	}
 	go func() {
 		defer pcsRelease(key)
-		sent, failed := runCourseSend(botClient, user, course, courseID, from, to)
+		sent, failed := runCourseSend(context.Background(), botClient, user, course, courseID, from, to)
 		msg := fmt.Sprintf("✅ Admin panel: %s la '%s' cha %d lectures pathavle.", user.FullName, course.Title, sent)
 		if failed > 0 {
 			msg += fmt.Sprintf("\n⚠️ %d ayashasvi — panel varun parat Send kara (cache mule aadhiche lagech jatil).", failed)
@@ -150,7 +150,7 @@ func SendCourseRange(userID, courseID primitive.ObjectID, from, to int) (*SendCo
 }
 
 // runCourseSend — course che sarv lectures user chya Telegram chat madhe pathavto (blocking).
-func runCourseSend(botClient *gotgproto.Client, user *db.User, course *db.Course, courseID primitive.ObjectID, from, to int) (sent, failed int) {
+func runCourseSend(ctx context.Context, botClient *gotgproto.Client, user *db.User, course *db.Course, courseID primitive.ObjectID, from, to int) (sent, failed int) {
 	files, err := db.FilesForCourse(courseID)
 	if err != nil || len(files) == 0 {
 		return 0, 0
@@ -165,12 +165,14 @@ func runCourseSend(botClient *gotgproto.Client, user *db.User, course *db.Course
 		return 0, 0
 	}
 	files = files[from-1 : to]
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	gctx := botClient.CreateContext()
-	bg := context.Background()
 
 	// User la ek chota heads-up (best-effort)
 	if peer := gctx.PeerStorage.GetInputPeerById(user.TelegramID); !peer.Zero() {
-		_, _ = botClient.API().MessagesSendMessage(bg, &tg.MessagesSendMessageRequest{
+		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer: peer,
 			Message: fmt.Sprintf("📚 '%s' course che %d lectures pathavayla survat hot aahe.\n"+
 				"Ekamagun ek yetil — kripaya thamba.", course.Title, len(files)),
@@ -179,7 +181,10 @@ func runCourseSend(botClient *gotgproto.Client, user *db.User, course *db.Course
 	}
 
 	for _, f := range files {
-		ok, dErr := runWithFloodRetryGeneric(bg, 5, func() (bool, error) {
+		if ctx.Err() != nil {
+			return sent, failed + 1
+		}
+		ok, dErr := runWithFloodRetryGeneric(ctx, 5, func() (bool, error) {
 			// cachedOnly=true: watermarked copy LOG_CHANNEL cache madhe asel tar tich forward hote;
 			// nasel tar original (unwatermarked) copy lagech jate ani "raw" mhanun track hote.
 			// Nantar /predownload (watermark worker) ne cache bharla ki auto-delivery cha
@@ -192,7 +197,11 @@ func runCourseSend(botClient *gotgproto.Client, user *db.User, course *db.Course
 		} else {
 			sent++
 		}
-		time.Sleep(1500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return sent, failed
+		case <-time.After(1500 * time.Millisecond):
+		}
 	}
 
 	// Shevti summary msg (topic list) — links = bot ne user la pathavlelya msgs che deep links
@@ -278,22 +287,33 @@ func pcsTick(ctx context.Context, client *gotgproto.Client, log *zap.Logger) {
 		if !pcsAcquire(key) {
 			continue
 		}
-		sent, failed := runCourseSend(client, user, course, p.CourseID, p.From, p.To)
-		pcsRelease(key)
-
-		if failed == 0 {
-			_ = db.RemovePendingCourseSend(p.ID)
-			if NotifyAdmins != nil {
-				NotifyAdmins(fmt.Sprintf("✅ Queued course delivered: %s ← '%s' (%d lectures)", user.FullName, course.Title, sent))
+		// Run each queued delivery asynchronously so one large course does not block other users.
+		pCopy, uCopy, cCopy := p, user, course
+		go func() {
+			defer pcsRelease(key)
+			defer func() {
+				if r := recover(); r != nil {
+					log.Sugar().Errorw("pending_course_send delivery panic recovered", "panic", r)
+				}
+			}()
+			sent, failed := runCourseSend(ctx, client, uCopy, cCopy, pCopy.CourseID, pCopy.From, pCopy.To)
+			if ctx.Err() != nil {
+				return // shutting down — keep queued for next boot
 			}
-			continue
-		}
-		if n := db.IncPendingCourseSendAttempt(p.ID); n >= pcsMaxAttempts {
-			_ = db.RemovePendingCourseSend(p.ID)
-			if NotifyAdmins != nil {
-				NotifyAdmins(fmt.Sprintf("⚠️ Queued course send ayashasvi (%d prayatna): %s ← '%s'. Panel varun parat Send kara.",
-					n, user.FullName, course.Title))
+			if failed == 0 {
+				_ = db.RemovePendingCourseSend(pCopy.ID)
+				if NotifyAdmins != nil {
+					NotifyAdmins(fmt.Sprintf("✅ Queued course delivered: %s ← '%s' (%d lectures)", uCopy.FullName, cCopy.Title, sent))
+				}
+				return
 			}
-		}
+			if n := db.IncPendingCourseSendAttempt(pCopy.ID); n >= pcsMaxAttempts {
+				_ = db.RemovePendingCourseSend(pCopy.ID)
+				if NotifyAdmins != nil {
+					NotifyAdmins(fmt.Sprintf("⚠️ Queued course send ayashasvi (%d prayatna): %s ← '%s'. Panel varun parat Send kara.",
+						n, uCopy.FullName, cCopy.Title))
+				}
+			}
+		}()
 	}
 }

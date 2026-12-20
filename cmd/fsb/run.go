@@ -79,12 +79,38 @@ func runApp(cmd *cobra.Command, args []string) {
 	auth.SendTelegramOTP = bot.SendOTPToTelegram // OTP-via-telegram wiring (import cycle टाळण्यासाठी DI)
 	cache.InitCache(log)
 
+	// Wire all commands hooks BEFORE starting background workers (avoids startup data race)
+	commands.GetUserbotClient = bot.UserBot.GetClient
+	commands.SyncChannelAdmins = bot.UserBot.AddBotsAsAdminsForChannel
+	commands.UserbotStatus = func() (bool, string, string, string, string, int64) {
+		info := bot.UserBot.Status()
+		return info.Running, info.FirstName, info.LastName, info.Username, info.Phone, info.UserID
+	}
+	commands.UserbotSendCode = bot.UserBot.SendCode
+	commands.UserbotVerifyCode = func(phone, phoneHash, code, password string) (string, string, string, string, string, int64, error) {
+		sessionStr, info, err := bot.UserBot.VerifyCode(phone, phoneHash, code, password)
+		return sessionStr, info.FirstName, info.LastName, info.Username, info.Phone, info.UserID, err
+	}
+	commands.UserbotStop = bot.UserBot.Stop
+	commands.UserbotStartFromSession = bot.UserBot.StartFromSession
+	commands.GetLiveUserbotClient = bot.UserBot.GetClient
+	commands.ReconnectSystemUserbot = bot.UserBot.Reconnect
+	commands.NotifyAdmins = bot.NotifyAllowedUsers
+	commands.SendTelegramDMWithMarkup = func(userID int64, text string, markup interface{}) error {
+		if m, ok := markup.(tg.ReplyMarkupClass); ok {
+			return bot.SendTelegramDMWithMarkup(userID, text, m)
+		}
+		return bot.SendTelegramDM(userID, text)
+	}
+
 	// ── Start background janitor (auto-delete + cleanup) ──────────────────────
 	janitorCtx, janitorCancel := context.WithCancel(context.Background())
 	defer janitorCancel()
 	go commands.StartJanitor(janitorCtx, mainBot, log)
 	go commands.StartExpiryCleanup(janitorCtx, mainBot, log)
 	go commands.StartAutoDelivery(janitorCtx, mainBot, log)
+	go commands.StartMembershipWorker(janitorCtx, mainBot, log) // member validity: reminder + auto remove
+	go commands.StartInviteTracker(janitorCtx, mainBot, log) // course invite links: vaparla ka te track (60s)
 	go commands.StartAutoSync(janitorCtx, mainBot, log) // AutoSync: source → destination scheduled copy (bot madhun control)
 	go commands.StartPendingCourseSend(janitorCtx, mainBot, log) // admin panel varun queue kelele course sends (user link zalyavar)
 	go db.StartTGIDSweeper(janitorCtx, []int64(config.ValueOf.AllowedUsers), log) // old bot ला users दिसू नयेत
@@ -99,31 +125,6 @@ func runApp(cmd *cobra.Command, args []string) {
 		time.Sleep(2 * time.Second)
 		bot.NotifyAllowedUsers("🟢 Service restarted successfully!")
 	}()
-	// Userbot client commands package ला द्या (import cycle टाळायला)
-	commands.GetUserbotClient = bot.UserBot.GetClient
-	// Course channel admin-sync hook — cmdAddCourse use karto (import cycle टाळायला)
-	commands.SyncChannelAdmins = bot.UserBot.AddBotsAsAdminsForChannel
-	// Userbot login/logout/status hooks — menu.go (button menu) वापरतो
-	// (import cycle टाळायला: commands ← bot आधीच import करतो).
-	commands.UserbotStatus = func() (bool, string, string, string, string, int64) {
-		info := bot.UserBot.Status()
-		return info.Running, info.FirstName, info.LastName, info.Username, info.Phone, info.UserID
-	}
-	commands.UserbotSendCode = bot.UserBot.SendCode
-	commands.UserbotVerifyCode = func(phone, phoneHash, code, password string) (string, string, string, string, string, int64, error) {
-		sessionStr, info, err := bot.UserBot.VerifyCode(phone, phoneHash, code, password)
-		return sessionStr, info.FirstName, info.LastName, info.Username, info.Phone, info.UserID, err
-	}
-	commands.UserbotStop = bot.UserBot.Stop
-	commands.UserbotStartFromSession = bot.UserBot.StartFromSession
-	commands.GetLiveUserbotClient = bot.UserBot.GetClient
-	commands.NotifyAdmins = bot.NotifyAllowedUsers
-	commands.SendTelegramDMWithMarkup = func(userID int64, text string, markup interface{}) error {
-		if m, ok := markup.(tg.ReplyMarkupClass); ok {
-			return bot.SendTelegramDMWithMarkup(userID, text, m)
-		}
-		return bot.SendTelegramDM(userID, text)
-	}
 	// Watermark worker (course offline-download flow) साठी — download-bot token
 	// आणि त्याच bot च्या स्वतःच्या client मधून resolve केलेला access_hash, दोन्ही
 	// एकत्र (mismatch टाळायला — access_hash प्रत्येक bot साठी वेगळा असतो).

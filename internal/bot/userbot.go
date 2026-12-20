@@ -16,9 +16,10 @@ import (
 )
 
 type UserBotStruct struct {
-	log    *zap.Logger
-	cmu    sync.RWMutex // client pointer cha lock (Start/Stop/GetClient ekach veli yetat)
-	client *gotgproto.Client
+	log      *zap.Logger
+	cmu      sync.RWMutex // client pointer cha lock (Start/Stop/GetClient ekach veli yetat)
+	reconnMu sync.Mutex   // concurrent reconnect serializes to avoid AUTH_KEY_DUPLICATED
+	client   *gotgproto.Client
 }
 
 var UserBot *UserBotStruct = &UserBotStruct{}
@@ -140,6 +141,47 @@ func (u *UserBotStruct) GetClient() *gotgproto.Client {
 	u.cmu.RLock()
 	defer u.cmu.RUnlock()
 	return u.client
+}
+
+// Reconnect stops a dead system userbot client and establishes a fresh MTProto
+// connection from the saved DB/env session. Serialized with reconnMu so parallel
+// callers don't open duplicate sessions (AUTH_KEY_DUPLICATED).
+func (u *UserBotStruct) Reconnect() (*gotgproto.Client, error) {
+	u.reconnMu.Lock()
+	defer u.reconnMu.Unlock()
+
+	if config.ValueOf.SkipUserbot {
+		return nil, errors.New("SKIP_USERBOT=true")
+	}
+	log := u.log
+	if log == nil {
+		log = zap.NewNop()
+	}
+	log = log.Named("reconnect")
+
+	sessionStr, _ := db.GetUserBotSession()
+	if sessionStr == "" {
+		sessionStr = config.ValueOf.UserSession
+	}
+	if sessionStr == "" {
+		return nil, errors.New("system userbot session not found")
+	}
+
+	// Close old dead client first so auth key isn't held open
+	u.setClient(nil)
+
+	client, dead, err := connectSessionWithRetry(log, sessionStr)
+	if err != nil {
+		if dead {
+			log.Warn("System userbot session dead during reconnect — clearing from DB")
+			_ = db.DeleteUserBotSession()
+			config.ValueOf.UserSession = ""
+		}
+		return nil, err
+	}
+	u.setClient(client)
+	log.Info("System userbot reconnected successfully")
+	return client, nil
 }
 
 // AddBotsAsAdminsForChannel pratyek course channel sathi vaparla jato.

@@ -259,6 +259,7 @@ func ForgetUserBotState(tgID int64) {
 	delete(gatePending, tgID)
 	delete(gateLastPopup, tgID)
 	delete(gateLinkReqAt, tgID)
+	delete(gateAccepted, tgID)
 	gateMu.Unlock()
 	clearSelfRegPending(tgID)
 }
