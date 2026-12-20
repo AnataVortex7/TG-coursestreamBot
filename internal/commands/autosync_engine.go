@@ -807,7 +807,8 @@ func asSendOne(ctx context.Context, c *gotgproto.Client, t *db.AutoSyncTask, dst
 			if err != nil {
 				return nil, cleanup, err
 			}
-			return &tg.InputMediaUploadedDocument{File: upFile, MimeType: d.MimeType, Attributes: docAttrs}, cleanup, nil
+			// [FIX] re-uploaded video la thumbnail (Colab worker sarkha: frame ≤320px/≤200KB + duration/W/H)
+			return buildReuploadedVideoMedia(ctx, api, srcAPI, upFile, tmpPath, d.MimeType, docAttrs, d), cleanup, nil
 		}
 		return nil, cleanup, errAsUnsupported
 	}

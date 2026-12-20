@@ -431,7 +431,7 @@ func (b *bfCtx) renameOne(r bfRename) error {
 		return b.dstC.API().MessagesEditMessage(b.ctx, &tg.MessagesEditMessageRequest{
 			Peer:        b.dst.Peer,
 			ID:          r.ID,
-			Media:       &tg.InputMediaUploadedDocument{File: upFile, MimeType: d.MimeType, Attributes: attrs},
+			Media:       buildReuploadedVideoMedia(b.ctx, b.dstC.API(), b.dstC.API(), upFile, tmp, d.MimeType, attrs, d),
 			Message:     dm.Message,
 			Entities:    dm.Entities,
 			ReplyMarkup: dm.ReplyMarkup,

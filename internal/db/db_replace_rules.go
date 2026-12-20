@@ -87,26 +87,46 @@ const GlobalReplaceUserID int64 = 0
 var globalReplaceMigrateOnce sync.Once
 
 func migrateLegacyAdminReplaceRules(adminIDs []int64) {
-	ctx, cancel := Ctx()
-	defer cancel()
-	n, err := colReplaceRules().CountDocuments(ctx, bson.M{"_id": GlobalReplaceUserID})
-	if err != nil || n > 0 {
-		return
-	}
-	merged := []ReplaceRule{}
+	// [FIX] आधी global doc आधीच असेल तर migration skip व्हायचं — मग admin ने जुन्या
+	// /setreplace ने (personal doc मध्ये) add केलेले rules कधीच लागू व्हायचे नाहीत
+	// (autosync/captions फक्त global वाचतात). आता प्रत्येक process start ला admins चे
+	// personal rules global मध्ये merge (dedupe) करतो आणि personal doc रिकामा करतो.
+	merged := append([]ReplaceRule{}, GetReplaceRules(GlobalReplaceUserID)...)
 	seen := map[string]bool{}
+	for _, r := range merged {
+		seen[fmt.Sprintf("%v|%s|%s", r.Line, r.Old, r.New)] = true
+	}
+	changed := false
+	var toClear []int64
 	for _, id := range adminIDs {
-		for _, r := range GetReplaceRules(id) {
+		if id == GlobalReplaceUserID {
+			continue
+		}
+		personal := GetReplaceRules(id)
+		if len(personal) == 0 {
+			continue
+		}
+		for _, r := range personal {
 			k := fmt.Sprintf("%v|%s|%s", r.Line, r.Old, r.New)
 			if seen[k] {
 				continue
 			}
 			seen[k] = true
 			merged = append(merged, r)
+			changed = true
+		}
+		toClear = append(toClear, id)
+	}
+	if len(toClear) == 0 {
+		return
+	}
+	if changed {
+		if err := SaveReplaceRules(GlobalReplaceUserID, merged); err != nil {
+			return // save fail zala tar personal rules tasech theva
 		}
 	}
-	if len(merged) > 0 {
-		_ = SaveReplaceRules(GlobalReplaceUserID, merged)
+	for _, id := range toClear {
+		_ = SaveReplaceRules(id, []ReplaceRule{})
 	}
 }
 

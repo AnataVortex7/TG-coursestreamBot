@@ -672,36 +672,25 @@ func cmdSetReplace(ctx *ext.Context, u *ext.Update) error {
 		reply(ctx, u, "❌ Invalid format: "+err.Error()+"\nExample: `/setreplace old => new`")
 		return dispatcher.EndGroups
 	}
-	rules := db.GetReplaceRules(userID)
-	updated := false
-	out := make([]db.ReplaceRule, 0, len(rules)+1)
-	for _, r := range rules {
-		if string(foldPattern(r.Old)) == string(foldPattern(rule.Old)) && r.Line == rule.Line {
-			out = append(out, rule) // same rule → update
-			updated = true
-		} else {
-			out = append(out, r)
-		}
-	}
-	if !updated {
-		out = append(out, rule)
-	}
-	if err := db.SaveReplaceRules(userID, out); err != nil {
-		reply(ctx, u, "❌ Save failed: "+err.Error())
+	// [FIX] admin असेल तर global rules मध्ये save (autosync/captions तेच वाचतात);
+	// आधी personal doc मध्ये जायचं आणि कधीच लागू व्हायचं नाही.
+	updated, total, sErr := addReplaceRuleFor(userID, rule)
+	if sErr != nil {
+		reply(ctx, u, "❌ Save failed: "+sErr.Error())
 		return dispatcher.EndGroups
 	}
 	verb := "set"
 	if updated {
 		verb = "updated"
 	}
-	reply(ctx, u, fmt.Sprintf("✅ Replace rule %s (एकूण %d):\n\n%s", verb, len(out), ruleDisplay(rule)))
+	reply(ctx, u, fmt.Sprintf("✅ Replace rule %s (एकूण %d):\n\n%s", verb, total, ruleDisplay(rule)))
 	return dispatcher.EndGroups
 }
 
 // ── /listreplace ──────────────────────────────────────────────────────────────
 
 func cmdListReplace(ctx *ext.Context, u *ext.Update) error {
-	rules := db.GetReplaceRules(u.EffectiveUser().GetID())
+	rules := loadRulesFor(u.EffectiveUser().GetID())
 	if len(rules) == 0 {
 		reply(ctx, u, "📋 तुमचे कोणतेही replace rules नाहीत.\nAdd करायला: `/setreplace old => new`")
 		return dispatcher.EndGroups
@@ -723,7 +712,7 @@ func cmdDelReplace(ctx *ext.Context, u *ext.Update) error {
 		reply(ctx, u, "Usage: `/delreplace <number>` (नंबर /listreplace मध्ये दिसतो) किंवा `/delreplace <old text>`")
 		return dispatcher.EndGroups
 	}
-	rules := db.GetReplaceRules(userID)
+	rules := loadRulesFor(userID)
 	idx := -1
 	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(rules) {
 		idx = n - 1
@@ -742,7 +731,7 @@ func cmdDelReplace(ctx *ext.Context, u *ext.Update) error {
 	}
 	removed := rules[idx]
 	out := append(append([]db.ReplaceRule{}, rules[:idx]...), rules[idx+1:]...)
-	if err := db.SaveReplaceRules(userID, out); err != nil {
+	if err := saveRulesFor(userID, out); err != nil {
 		reply(ctx, u, "❌ Save failed: "+err.Error())
 		return dispatcher.EndGroups
 	}
@@ -754,8 +743,8 @@ func cmdDelReplace(ctx *ext.Context, u *ext.Update) error {
 
 func cmdClearReplace(ctx *ext.Context, u *ext.Update) error {
 	userID := u.EffectiveUser().GetID()
-	count := len(db.GetReplaceRules(userID))
-	if err := db.SaveReplaceRules(userID, []db.ReplaceRule{}); err != nil {
+	count := len(loadRulesFor(userID))
+	if err := saveRulesFor(userID, []db.ReplaceRule{}); err != nil {
 		reply(ctx, u, "❌ Save failed: "+err.Error())
 		return dispatcher.EndGroups
 	}
