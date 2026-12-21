@@ -449,11 +449,12 @@ func ciOnAccessGranted(userID, courseID primitive.ObjectID) {
 // ─── tracker ─────────────────────────────────────────────────────────────────
 
 func ciNotifyAdmins(ctx context.Context, inv *db.CourseInvite, text string) {
+	config.Inbox("notification", "", "", 0, text)
 	targets := map[int64]bool{}
 	if inv.CreatedBy > 0 {
 		targets[inv.CreatedBy] = true
 	} else {
-		for _, id := range config.ValueOf.AllowedUsers {
+		for _, id := range config.Admins() {
 			targets[id] = true
 		}
 	}

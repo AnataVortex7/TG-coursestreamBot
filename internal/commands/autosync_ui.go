@@ -201,7 +201,7 @@ func handleAutoSyncWizard(ctx *ext.Context, u *ext.Update) error {
 	}
 	senderID := u.EffectiveUser().GetID()
 	w := getASWizard(senderID)
-	if w == nil || !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+	if w == nil || !utils.Contains(config.Admins(), senderID) {
 		return dispatcher.ContinueGroups
 	}
 	if getNCWizard(senderID) != nil {

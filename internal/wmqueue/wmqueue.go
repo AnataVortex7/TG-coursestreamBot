@@ -1141,11 +1141,12 @@ func StartCleanupLoop() {
 // online/offline notifications साठी. Message 30 sec नंतर auto-delete होतो.
 
 func notifyAllowedUsers(text string) {
+	config.Inbox("notification", "", "", 0, text)
 	if MTProtoNotify != nil && MTProtoNotify(text) {
 		return
 	}
 	botToken := config.ValueOf.BotToken
-	for _, uid := range config.ValueOf.AllowedUsers {
+	for _, uid := range config.Admins() {
 		go func(chatID int64) {
 			msgID := SendTgMessage(botToken, chatID, text)
 			if msgID == 0 {

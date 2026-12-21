@@ -290,7 +290,7 @@ func contactGateMessage(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 	// Admin (AllowedUsers मध्ये स्पष्ट असलेले) — gate नाही
-	if utils.Contains(config.ValueOf.AllowedUsers, chatID) {
+	if utils.Contains(config.Admins(), chatID) {
 		return dispatcher.ContinueGroups
 	}
 
@@ -515,7 +515,7 @@ func gateBlockCallback(ctx *ext.Context, u *ext.Update) bool {
 		return false
 	}
 	chatID := user.GetID()
-	if utils.Contains(config.ValueOf.AllowedUsers, chatID) {
+	if utils.Contains(config.Admins(), chatID) {
 		return false
 	}
 	if MainBotClient != nil && chatID == MainBotClient.Self.ID {

@@ -17,6 +17,13 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
+// TopicRule — manual topic rule: caption madhe Match text (case-insensitive) sapadla tar
+// destination forum madhe Topic naavacha topic vapra/banva (Topic rikama asel tar Match chach naav).
+type TopicRule struct {
+	Match string `bson:"match" json:"match"`
+	Topic string `bson:"topic" json:"topic"`
+}
+
 type AutoSyncTask struct {
 	ID           primitive.ObjectID `bson:"_id,omitempty"`
 	Name         string             `bson:"name"`
@@ -30,6 +37,7 @@ type AutoSyncTask struct {
 	MirrorTopics bool               `bson:"mirror_topics"`
 	TopicField    string             `bson:"topic_field,omitempty"`     // caption madhla field word (e.g. "Topic", "Subject") -> auto forum topic
 	TopicMaxWords int                `bson:"topic_max_words,omitempty"` // 0 = full line, N > 0 = first N words
+	TopicRules    []TopicRule        `bson:"topic_rules,omitempty"`     // manual: caption madhe X asel tar topic Y
 	Mode         string             `bson:"mode"`  // "fast" | "full"
 	Times        []string           `bson:"times"` // "HH:MM" (IST)
 	Replaces     []ReplaceRule      `bson:"replaces"`

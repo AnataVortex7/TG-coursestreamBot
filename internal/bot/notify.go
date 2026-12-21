@@ -29,11 +29,11 @@ import (
 // nahi). Already commands chalवणारे admin sathi he nehmi kaam karel, kaaran
 // te aadhich bot la message pathavlele aahet.
 func NotifyAllowedUsers(text string) {
-	adminIDs := config.ValueOf.AllowedUsers
+	config.Inbox("notification", "", "", 0, text)
+	adminIDs := config.Admins()
 	botToken := config.ValueOf.BotToken
 	if len(adminIDs) == 0 {
-		log.Printf("[Notify] Warning: AllowedUsers list is empty, notification skipped")
-		return
+		return // koni active admin nahi (password mode) — notification skip, normal user la kahi disat nahi
 	}
 	for _, id := range adminIDs {
 		adminID := id

@@ -184,6 +184,7 @@ type WebAutoSyncItem struct {
 	MirrorTopics  bool             `json:"mirror_topics"`
 	TopicField    string           `json:"topic_field"`
 	TopicMaxWords int              `json:"topic_max_words"`
+	TopicRules    []db.TopicRule   `json:"topic_rules"`
 	ScheduleTimes []string         `json:"schedule_times"`
 	Replaces      []db.ReplaceRule `json:"replaces"`
 	Enabled       bool             `json:"enabled"`
@@ -258,6 +259,7 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 			MirrorTopics:  t.MirrorTopics,
 			TopicField:    t.TopicField,
 			TopicMaxWords: t.TopicMaxWords,
+			TopicRules:    t.TopicRules,
 			ScheduleTimes: t.Times,
 			Replaces:      reps,
 			Enabled:       t.Enabled,
@@ -277,13 +279,13 @@ func WebGetAutoSyncProgress(taskIDHex string) string {
 	return asRenderProgress(taskIDHex, false)
 }
 
-func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, topicField string, topicMaxWords int) (*db.AutoSyncTask, error) {
+func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, topicField string, topicMaxWords int, mirror bool, rules []db.TopicRule) (*db.AutoSyncTask, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("Sync %d", srcID)
 	}
 	if srcID == 0 || destID == 0 {
-		return nil, errors.New("source_id aani dest_id donhi have")
+		return nil, "", errors.New("source_id aani dest_id donhi have")
 	}
 	if srcID > 0 {
 		srcID = -1000000000000 - srcID
@@ -309,15 +311,53 @@ func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, t
 		Enabled:       true,
 		OwnerID:       primaryAdminID(),
 		Mode:          "full",
-		MirrorTopics:  true,
+		MirrorTopics:  mirror,
 		TopicField:    strings.TrimSpace(topicField),
 		TopicMaxWords: topicMaxWords,
+		TopicRules:    cleanTopicRules(rules),
 		CreatedAt:     time.Now(),
 	}
+	// Best-effort: account varun real titles + destination FORUM ahe ka te tapasto.
+	warn := ""
+	func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cl, err := asClientForKey(ctx, t.SessionKey)
+		if err != nil {
+			warn = "⚠️ Userbot session chalu nahi — chat titles/forum status tapasta ale nahi."
+			return
+		}
+		if sc, e := asResolveChat(ctx, cl, srcID); e == nil {
+			t.SourceTitle = sc.Title
+		}
+		dc, e := asResolveChat(ctx, cl, destID)
+		if e != nil {
+			warn = "⚠️ Destination chat ya account la sapadla nahi (account tya chat cha member/admin ahe ka?)."
+			return
+		}
+		t.DestTitle = dc.Title
+		wantsTopics := t.TopicField != "" || len(t.TopicRules) > 0 || t.MirrorTopics
+		if wantsTopics && !dc.Forum {
+			warn = "⚠️ Destination FORUM (Topics ON) nahi — topic settings kam karnar nahit. 'Enable Topics' button vapra kiva navin forum group banva."
+		}
+	}()
 	if err := db.CreateAutoSyncTask(t); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return t, nil
+	return t, warn, nil
+}
+
+// cleanTopicRules — rikame/duplicate rules kadhto.
+func cleanTopicRules(in []db.TopicRule) []db.TopicRule {
+	out := []db.TopicRule{}
+	for _, r := range in {
+		m := strings.TrimSpace(r.Match)
+		if m == "" {
+			continue
+		}
+		out = append(out, db.TopicRule{Match: m, Topic: strings.TrimSpace(r.Topic)})
+	}
+	return out
 }
 
 func parseScheduleTimesCSV(raw string) []string {
@@ -406,7 +446,7 @@ func WebDeleteAutoSync(taskIDHex string) error {
 	return db.DeleteAutoSyncTask(oid)
 }
 
-func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTopics bool, topicField string, topicMaxWords int) error {
+func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTopics bool, topicField string, topicMaxWords int, rules []db.TopicRule) error {
 	oid, err := primitive.ObjectIDFromHex(taskIDHex)
 	if err != nil {
 		return errors.New("invalid task id")
@@ -414,7 +454,7 @@ func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTop
 	if topicMaxWords < 0 {
 		topicMaxWords = 0
 	}
-	fields := bson.M{"mirror_topics": mirrorTopics, "topic_field": strings.TrimSpace(topicField), "topic_max_words": topicMaxWords}
+	fields := bson.M{"mirror_topics": mirrorTopics, "topic_field": strings.TrimSpace(topicField), "topic_max_words": topicMaxWords, "topic_rules": cleanTopicRules(rules)}
 	if strings.TrimSpace(name) != "" {
 		fields["name"] = strings.TrimSpace(name)
 	}

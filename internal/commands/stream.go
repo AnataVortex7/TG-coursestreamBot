@@ -62,7 +62,7 @@ func sendLink(ctx *ext.Context, u *ext.Update) error {
 	if peerChatId.Type != int(storage.TypeUser) {
 		return dispatcher.EndGroups
 	}
-	if len(config.ValueOf.AllowedUsers) != 0 && !utils.Contains(config.ValueOf.AllowedUsers, chatId) {
+	if len(config.ValueOf.AllowedUsers) != 0 && !utils.Contains(config.Admins(), chatId) {
 		return dispatcher.ContinueGroups
 	}
 

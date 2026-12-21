@@ -67,8 +67,8 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 
-	adminIDs := []int64(config.ValueOf.AllowedUsers)
-	isAdmin  := utils.Contains(config.ValueOf.AllowedUsers, senderID)
+	adminIDs := config.Admins()
+	isAdmin  := utils.Contains(config.Admins(), senderID)
 
 	// ── Admin reply → User ───────────────────────────────────────────────────
 	// Admin ने reply केला का? ReplyTo असेल तर त्या message ID वरून user शोधतो
@@ -87,7 +87,7 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 	}
 
 	// ── Allowed user → normal bot flow ──────────────────────────────────────
-	if isAdmin || utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+	if isAdmin || utils.Contains(config.Admins(), senderID) {
 		return dispatcher.ContinueGroups
 	}
 
@@ -106,10 +106,6 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 	}
 
 	// ── Unknown user → Admin ला forward करा ─────────────────────────────────
-	if len(adminIDs) == 0 {
-		return dispatcher.EndGroups
-	}
-
 	botClient := MainBotClient
 	if botClient == nil {
 		return dispatcher.EndGroups
@@ -121,8 +117,28 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 	if user.LastName != "" {
 		name += " " + user.LastName
 	}
+	// Admin Panel Inbox madhe nehmi save (admin Telegram var active nasla tari disel + reply deta yeil)
+	{
+		inboxText := strings.TrimSpace(msg.Text)
+		if msg.Media != nil {
+			if inboxText != "" {
+				inboxText += "\n"
+			}
+			inboxText += "[📎 student ne media/file pathavli — ti Telegram admin mode ON asatana forward hote]"
+		}
+		if !config.CanUnlockAdmin(senderID) { // admin cha swatacha test message inbox madhe nako
+			config.Inbox("message", name, user.Username, senderID, inboxText)
+		}
+	}
 	if user.Username != "" {
 		name += " (@" + user.Username + ")"
+	}
+
+	// Koni admin Telegram var active nahi (password mode) — Telegram var kahi pathvat nahi,
+	// user la normal confirm; message panel Inbox madhe aahe.
+	if len(adminIDs) == 0 {
+		ctx.Reply(u, ext.ReplyTextString("✅ तुमचा message admin ला पोहोचला. लवकरच reply येईल."), nil)
+		return dispatcher.EndGroups
 	}
 
 	header := fmt.Sprintf("📩 Message from: %s\nTG ID: %d", name, senderID)

@@ -815,7 +815,7 @@ func handleASFixCb(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 	adminID := u.EffectiveUser().GetID()
-	if !utils.Contains(config.ValueOf.AllowedUsers, adminID) {
+	if !utils.Contains(config.Admins(), adminID) {
 		_, _ = ctx.AnswerCallback(&tg.MessagesSetBotCallbackAnswerRequest{QueryID: u.CallbackQuery.QueryID})
 		return dispatcher.EndGroups
 	}

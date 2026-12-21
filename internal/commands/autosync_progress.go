@@ -465,7 +465,7 @@ func handleASProgressCb(ctx *ext.Context, u *ext.Update) error {
 	}
 	_, _ = ctx.AnswerCallback(&tg.MessagesSetBotCallbackAnswerRequest{QueryID: u.CallbackQuery.QueryID})
 	adminID := u.EffectiveUser().GetID()
-	if !utils.Contains(config.ValueOf.AllowedUsers, adminID) {
+	if !utils.Contains(config.Admins(), adminID) {
 		return dispatcher.EndGroups
 	}
 	parts := strings.Split(string(u.CallbackQuery.Data), ":")

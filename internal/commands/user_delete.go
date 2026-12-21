@@ -30,7 +30,7 @@ func DeleteUserPermanently(user *db.User) (*UserDeleteResult, error) {
 		return nil, errors.New("user nil")
 	}
 	if db.IsProtectedUserDoc(user.ID) ||
-		(user.TelegramID != 0 && utils.Contains(config.ValueOf.AllowedUsers, user.TelegramID)) {
+		(user.TelegramID != 0 && utils.Contains(config.Admins(), user.TelegramID)) {
 		return nil, db.ErrProtectedUser
 	}
 

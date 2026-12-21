@@ -73,7 +73,7 @@ func (m *command) LoadAdmin(d dispatcher.Dispatcher) {
 func adminOnly(fn func(*ext.Context, *ext.Update) error) func(*ext.Context, *ext.Update) error {
 	return func(ctx *ext.Context, u *ext.Update) error {
 		senderID := u.EffectiveUser().GetID()
-		if !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+		if !utils.Contains(config.Admins(), senderID) {
 			ctx.Reply(u, ext.ReplyTextString("⛔ Not authorised."), nil)
 			return dispatcher.EndGroups
 		}

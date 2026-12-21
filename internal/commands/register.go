@@ -111,8 +111,8 @@ func cmdRegister(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 
-	adminIDs := []int64(config.ValueOf.AllowedUsers)
-	if len(adminIDs) == 0 {
+	adminIDs := config.Admins()
+	if len(config.ValueOf.AllowedUsers) == 0 {
 		reply(ctx, u, "❌ Admin configure केलेला नाही.")
 		return dispatcher.EndGroups
 	}
@@ -131,6 +131,7 @@ func cmdRegister(ctx *ext.Context, u *ext.Update) error {
 		settgCmd,
 	)
 
+	config.Inbox("notification", "", "", 0, adminMsg)
 	for _, adminID := range adminIDs {
 		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerUser{UserID: adminID},
@@ -384,12 +385,13 @@ func sendLinkRequestToAdmin(ctx *ext.Context, u *ext.Update, chatID int64, ident
 		return
 	}
 
-	adminIDs := []int64(config.ValueOf.AllowedUsers)
+	adminIDs := config.Admins()
 	settgCmd := fmt.Sprintf("/settg %s %d", identifier, chatID)
 	adminMsg := fmt.Sprintf(
 		"🔔 New Link Request (via Bot)\n\n👤 User: %s\n📛 Name: %s\n📱 TG ID: %d\n\nखाली copy करा आणि send करा:\n%s",
 		identifier, user.FullName, chatID, settgCmd,
 	)
+	config.Inbox("notification", "", "", 0, adminMsg)
 	for _, adminID := range adminIDs {
 		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerUser{UserID: adminID},

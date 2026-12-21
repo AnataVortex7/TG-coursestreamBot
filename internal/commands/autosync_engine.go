@@ -1319,12 +1319,22 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 		srcTopic := 0
 		captTopicTitle := ""
 		captTopicKey := ""
-		if dst.Forum && strings.TrimSpace(t.TopicField) != "" {
+		if dst.Forum && (strings.TrimSpace(t.TopicField) != "" || len(t.TopicRules) > 0) {
 			// Try caption after replace rules first (so cleaned names are used), fallback to raw caption
 			replacedCap := applyRules(m.Message, asRulesFor(t))
-			captTopicTitle, captTopicKey = asExtractCaptionTopic(replacedCap, t.TopicField, t.TopicMaxWords)
-			if captTopicKey == "" {
-				captTopicTitle, captTopicKey = asExtractCaptionTopic(m.Message, t.TopicField, t.TopicMaxWords)
+			// 1) Manual rules (caption madhe X asel tar topic Y) — priority
+			if len(t.TopicRules) > 0 {
+				captTopicTitle, captTopicKey = asMatchTopicRule(m.Message, t.TopicRules)
+				if captTopicKey == "" {
+					captTopicTitle, captTopicKey = asMatchTopicRule(replacedCap, t.TopicRules)
+				}
+			}
+			// 2) Caption field word (Topic: ... line)
+			if captTopicKey == "" && strings.TrimSpace(t.TopicField) != "" {
+				captTopicTitle, captTopicKey = asExtractCaptionTopic(replacedCap, t.TopicField, t.TopicMaxWords)
+				if captTopicKey == "" {
+					captTopicTitle, captTopicKey = asExtractCaptionTopic(m.Message, t.TopicField, t.TopicMaxWords)
+				}
 			}
 			if captTopicKey != "" {
 				asProgUpdate(taskID, func(p *asProgress) { p.Phase = "📂 Caption topic check/create: " + captTopicTitle })

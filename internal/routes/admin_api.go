@@ -429,6 +429,7 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	// ── GitHub Actions workspaces (auto start/stop watermark workers) ───
 	registerGHWorkersAdmin(api)
 	registerAdminCommandsAPI(api)
+	registerAdminInboxAPI(api)
 }
 
 // GET /api/admin/settings/colab

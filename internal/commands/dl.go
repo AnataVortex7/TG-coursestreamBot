@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 
 	"github.com/celestix/gotgproto/dispatcher"
@@ -238,6 +239,7 @@ func sendAdminAlert(ctx *ext.Context, user *db.User, score int) {
 	)
 
 	adminIDs := getAdminIDs()
+	config.Inbox("notification", "", "", 0, msg)
 	for _, adminID := range adminIDs {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {

@@ -438,7 +438,7 @@ var (
 )
 
 func GetUserbotClientForUser(userID int64) (*gotgproto.Client, error) {
-	isAdmin := utils.Contains(config.ValueOf.AllowedUsers, userID)
+	isAdmin := utils.Contains(config.Admins(), userID)
 	if isAdmin {
 		if targetUser, ok := AdminImpersonateStore.Load(userID); ok {
 			userID = targetUser.(int64)
@@ -1300,7 +1300,7 @@ func cmdAdminStream(ctx *ext.Context, u *ext.Update) error {
 
 func cmdUserbotDL(ctx *ext.Context, u *ext.Update) error {
 	senderID := u.EffectiveUser().GetID()
-	isAdmin := utils.Contains(config.ValueOf.AllowedUsers, senderID)
+	isAdmin := utils.Contains(config.Admins(), senderID)
 
 	if !isAdmin {
 		if !db.HasUserbotAccess(senderID) {
@@ -1673,6 +1673,8 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 		// [NEW] Cancel context — /stopuserbotdl ने cancel करता येतो
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
+		jid := jobStart("userbotdl", "UserbotDL")
+		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -1684,6 +1686,7 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 		var msgCreatedAt = time.Now()
 
 		editProgress := func(text string) {
+			jobSet(jid, text)
 			editMu.Lock()
 			if sentMsgID == 0 {
 				editMu.Unlock()
@@ -2431,12 +2434,54 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 
-	identifier := a[0]
 	courseID, cErr := primitive.ObjectIDFromHex(a[1])
 	if cErr != nil {
 		reply(ctx, u, "❌ Invalid courseID.")
 		return dispatcher.EndGroups
 	}
+	if err := runPreDownload(ctx, senderID, u.EffectiveChat().GetID(), a[0], courseID); err != nil {
+		reply(ctx, u, err.Error())
+	}
+	return dispatcher.EndGroups
+}
+
+// WebPreDownload — Web Admin Panel साठी /predownload (user dropdown मधून userID).
+func WebPreDownload(userIDHex, courseIDHex string) error {
+	courseID, err := primitive.ObjectIDFromHex(courseIDHex)
+	if err != nil {
+		return errors.New("❌ Course निवडा.")
+	}
+	userID, err := primitive.ObjectIDFromHex(userIDHex)
+	if err != nil {
+		return errors.New("❌ User निवडा.")
+	}
+	usr, err := db.GetUserByID(userID)
+	if err != nil || usr == nil {
+		return errors.New("❌ User सापडला नाही.")
+	}
+	identifier := strings.TrimSpace(usr.Mobile)
+	if identifier == "" {
+		identifier = strings.TrimSpace(usr.Email)
+	}
+	if identifier == "" && usr.TelegramID != 0 {
+		identifier = strconv.FormatInt(usr.TelegramID, 10)
+	}
+	if identifier == "" {
+		return errors.New("❌ User कडे mobile/email/telegram ID काहीच नाही.")
+	}
+	if MainBotClient == nil {
+		return errors.New("❌ Bot client चालू नाही.")
+	}
+	adminID := primaryAdminID()
+	if hasActiveProcessForUser(adminID) {
+		return errors.New("Ek download/copy job aadhich chalu ahe — Telegram limits sathi aadhi '⏹ Stop All DL' dya kiva sampaychi vat bagha")
+	}
+	return runPreDownload(MainBotClient.CreateContext(), adminID, adminID, identifier, courseID)
+}
+
+// runPreDownload — /predownload चं core engine (Telegram command + Web Admin Panel
+// दोन्ही वापरतात). Progress admin च्या Telegram chat मध्ये दिसतो.
+func runPreDownload(ctx *ext.Context, senderID, adminChatID int64, identifier string, courseID primitive.ObjectID) error {
 
 	targetUser, uErr := db.GetUserByMobileOrEmail(identifier)
 	if uErr != nil || targetUser == nil {
@@ -2445,29 +2490,24 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 		}
 	}
 	if uErr != nil || targetUser == nil {
-		reply(ctx, u, fmt.Sprintf("❌ User सापडला नाही: `%s` (mobile/email/telegramID तपासून बघ)", identifier))
-		return dispatcher.EndGroups
+		return errors.New(fmt.Sprintf("❌ User सापडला नाही: `%s` (mobile/email/telegramID तपासून बघ)", identifier))
 	}
 	cacheOnly := targetUser.TelegramID == 0
 	hasAccess, _ := db.HasAccess(targetUser.ID, courseID)
 	if !hasAccess {
-		reply(ctx, u, "❌ या user कडे या course चा access नाहीये.")
-		return dispatcher.EndGroups
+		return errors.New("❌ या user कडे या course चा access नाहीये.")
 	}
 	course, courseErr := db.GetCourseByID(courseID)
 	if courseErr != nil || course == nil {
-		reply(ctx, u, "❌ Course सापडला नाही.")
-		return dispatcher.EndGroups
+		return errors.New("❌ Course सापडला नाही.")
 	}
 
 	files, fErr := db.FilesForCourse(courseID)
 	if fErr != nil {
-		reply(ctx, u, "❌ Error: "+fErr.Error())
-		return dispatcher.EndGroups
+		return errors.New("❌ Error: "+fErr.Error())
 	}
 	if len(files) == 0 {
-		reply(ctx, u, "ℹ️ या course मध्ये काहीच lectures नाहीत.")
-		return dispatcher.EndGroups
+		return errors.New("ℹ️ या course मध्ये काहीच lectures नाहीत.")
 	}
 	msgIDs := make([]int, 0, len(files))
 	for _, f := range files {
@@ -2476,13 +2516,11 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 
 	botClient := MainBotClient
 	if botClient == nil {
-		reply(ctx, u, "❌ Bot client चालू नाही.")
-		return dispatcher.EndGroups
+		return errors.New("❌ Bot client चालू नाही.")
 	}
 
 
 	total := len(msgIDs)
-	adminChatID := u.EffectiveChat().GetID()
 	adminPeer := botClient.PeerStorage.GetInputPeerById(adminChatID)
 
 	startMsg := fmt.Sprintf(
@@ -2495,15 +2533,13 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 			targetUser.FullName, targetUser.Mobile, course.Title, total,
 		)
 	}
-	sentMsg, _ := ctx.Reply(u, ext.ReplyTextString(startMsg), nil)
-	statusMsgID := 0
-	if sentMsg != nil {
-		statusMsgID = sentMsg.ID
-	}
+	statusMsgID := int(wmqueue.SendTgMessage(os.Getenv("BOT_TOKEN"), adminChatID, startMsg))
 
 	go func() {
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
+		jid := jobStart("predownload", "Pre-download — "+targetUser.FullName)
+		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -2593,6 +2629,7 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 		}
 
 		editProgress := func(text string) {
+			jobSet(jid, text)
 			if inFloodWindow() {
 				return // [NEW] Flood window संपेपर्यंत API ला अजिबात touch नाही
 			}
@@ -2854,8 +2891,9 @@ func cmdPreDownload(ctx *ext.Context, u *ext.Update) error {
 		})
 	}()
 
-	return dispatcher.EndGroups
+	return nil
 }
+
 
 // runWithFloodRetryGeneric — [NEW] runWithFloodRetry सारखंच, पण bool+error
 // परत करणाऱ्या function साठी (deliverLectureCore चा return-shape वेगळा
@@ -2895,27 +2933,10 @@ func runWithFloodRetryGeneric(bgCtx context.Context, maxFloodRetries int, fn fun
 // / `sendPreparedMessage`) /userbotdl वापरतं — इथे फक्त destination म्हणून
 // admin-दिलेला arbitrary channel पास केलाय (globally-configured SendChannel
 // ऐवजी). /stopuserbotdl नेच हे पण थांबवता येतं (तोच shared cancel-state).
-func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
-	senderID := u.EffectiveUser().GetID()
-	a := args(u)
-
-	if len(a) < 3 {
-		reply(ctx, u,
-			"📤 *Usage:*\n\n"+
-				"`/copychannel <sourceChatID> <destChatID> <msgID>`\n"+
-				"→ Single message\n\n"+
-				"`/copychannel <sourceChatID> <destChatID> <start> <end>`\n"+
-				"→ Range of messages\n\n"+
-				"*Examples:*\n"+
-				"`/copychannel 2479194095 2588123456 5654`\n"+
-				"`/copychannel 2479194095 2588123456 1 500`\n\n"+
-				"⚡ Watermark set नसेल तर जलद (reference-copy, download न करता) पद्धत आपोआप वापरली जाईल.\n"+
-				"⚠️ Watermark set असेल तर download+reupload होईल (जास्त वेळ लागेल) — शुद्ध/जलद copy हवा असेल तर आधी /clearwatermark कर.\n"+
-				"⚠️ Bot दोन्ही channels मध्ये admin असायलाच हवा.\n"+
-				"Stop करायला: /stopuserbotdl")
-		return dispatcher.EndGroups
-	}
-
+// runCopyChannel — /copychannel चं core engine. Telegram command आणि Web Admin
+// Panel दोन्ही हेच वापरतात. Progress admin च्या Telegram chat मध्ये दिसतो.
+// Pre-check errors error म्हणून परत येतात (बॉट/वेब दोन्ही ठिकाणी दाखवता येतात).
+func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, destArg string, startMsg, endMsg int) error {
 	// sourceChatID parse — /userbotdl सारखंच (t.me/c/ चा positive ID)
 	parseChanID := func(raw string) (int64, int64, error) {
 		v, err := strconv.ParseInt(raw, 10, 64)
@@ -2928,47 +2949,24 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 		return v, v, nil
 	}
 
-	srcRaw, sourceChatID, err := parseChanID(a[0])
+	srcRaw, sourceChatID, err := parseChanID(srcArg)
 	if err != nil {
-		reply(ctx, u, "❌ Invalid sourceChatID.\nt.me/c/ वरील positive ID वापरा.\nExample: `2479194095`")
-		return dispatcher.EndGroups
+		return errors.New("❌ Invalid sourceChatID.\nt.me/c/ वरील positive ID वापरा.\nExample: `2479194095`")
 	}
-	destRaw, destChatID, err := parseChanID(a[1])
+	destRaw, destChatID, err := parseChanID(destArg)
 	if err != nil {
-		reply(ctx, u, "❌ Invalid destChatID.\nt.me/c/ वरील positive ID वापरा.\nExample: `2588123456`")
-		return dispatcher.EndGroups
+		return errors.New("❌ Invalid destChatID.\nt.me/c/ वरील positive ID वापरा.\nExample: `2588123456`")
 	}
-
-	var startMsg, endMsg int
-	switch len(a) {
-	case 3:
-		msgID, err := strconv.Atoi(a[2])
-		if err != nil || msgID < 1 {
-			reply(ctx, u, "❌ Invalid messageID. Positive number असायला हवे.")
-			return dispatcher.EndGroups
-		}
-		startMsg, endMsg = msgID, msgID
-	case 4:
-		s, err1 := strconv.Atoi(a[2])
-		e, err2 := strconv.Atoi(a[3])
-		if err1 != nil || err2 != nil || s < 1 || e < 1 {
-			reply(ctx, u, "❌ Invalid range. दोन्ही positive numbers असायला हवेत.")
-			return dispatcher.EndGroups
-		}
-		if s > e {
-			reply(ctx, u, fmt.Sprintf("❌ Start (%d) > End (%d) — start ≤ end असायला हवे.", s, e))
-			return dispatcher.EndGroups
-		}
-		startMsg, endMsg = s, e
-	default:
-		reply(ctx, u, "❌ जास्त arguments. Format बघा: `/copychannel`")
-		return dispatcher.EndGroups
+	if startMsg < 1 || endMsg < 1 {
+		return errors.New("❌ Invalid range. दोन्ही positive numbers असायला हवेत.")
+	}
+	if startMsg > endMsg {
+		return fmt.Errorf("❌ Start (%d) > End (%d) — start ≤ end असायला हवे.", startMsg, endMsg)
 	}
 
 	botClient := MainBotClient
 	if botClient == nil {
-		reply(ctx, u, "❌ Bot client चालू नाही.")
-		return dispatcher.EndGroups
+		return errors.New("❌ Bot client चालू नाही.")
 	}
 	// [FIX] userbot इथे compulsory नाही — bot आधीच दोन्ही channels मध्ये admin
 	// असल्यामुळे fast-path (watermark नसताना) ला userbot ची अजिबात गरज नाही.
@@ -2984,13 +2982,11 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 	// नाहीतर हजारो messages नंतर मध्येच fail होत राहील.
 	destPeerRaw, dErr := utils.GetChannelPeer(ctx, botClient.API(), botClient.PeerStorage, destChatID)
 	if dErr != nil || destPeerRaw == nil {
-		reply(ctx, u, fmt.Sprintf("❌ Destination channel (`%d`) मध्ये bot ला access नाही — आधी bot ला तिथे admin बनव.\nError: %s", destRaw, dErr))
-		return dispatcher.EndGroups
+		return fmt.Errorf("❌ Destination channel (`%d`) मध्ये bot ला access नाही — आधी bot ला तिथे admin बनव.\nError: %v", destRaw, dErr)
 	}
 	destPeer := &tg.InputPeerChannel{ChannelID: destPeerRaw.ChannelID, AccessHash: destPeerRaw.AccessHash}
 
 
-	adminChatID := u.EffectiveChat().GetID()
 	botPeer := botClient.PeerStorage.GetInputPeerById(adminChatID)
 
 	totalMsgs := endMsg - startMsg + 1
@@ -3003,22 +2999,19 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 	// download+reupload साठी userbot compulsory आहे. ते आधीच (goroutine
 	// सुरू करण्याआधीच) तपासतो, नाहीतर हजारो messages नंतर मध्येच अडेल.
 	if _, wmOk := getWatermarkText(); wmOk && userbotClient == nil {
-		reply(ctx, u, "❌ Watermark सध्या ON आहे, त्यामुळे पूर्ण download+reupload लागेल — त्यासाठी userbot चालू असायला हवा, आणि तो चालू नाहीये.\n\nपर्याय:\n• `/clearwatermark` कर (मग जलद reference-copy वापरली जाईल, userbot शिवाय चालेल), किंवा\n• Admin ला सांग userbot session set करायला.")
-		return dispatcher.EndGroups
+		return errors.New("❌ Watermark सध्या ON आहे, त्यामुळे पूर्ण download+reupload लागेल — त्यासाठी userbot चालू असायला हवा, आणि तो चालू नाहीये.\n\nपर्याय:\n• `/clearwatermark` कर (मग जलद reference-copy वापरली जाईल, userbot शिवाय चालेल), किंवा\n• Admin ला सांग userbot session set करायला.")
 	}
 
-	sentMsg, _ := ctx.Reply(u, ext.ReplyTextString(fmt.Sprintf(
+	sentMsgID := int(wmqueue.SendTgMessage(os.Getenv("BOT_TOKEN"), adminChatID, fmt.Sprintf(
 		"⏳ Starting copy...\n📡 Source: `%d` → Dest: `%d`\n📋 %s\n\n🛑 Stop: /stopuserbotdl",
 		srcRaw, destRaw, rangeStr,
-	)), nil)
-	sentMsgID := 0
-	if sentMsg != nil {
-		sentMsgID = sentMsg.ID
-	}
+	)))
 
 	go func() {
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
+		jid := jobStart("copychannel", fmt.Sprintf("CopyChannel %d → %d", srcRaw, destRaw))
+		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -3030,6 +3023,7 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 		var msgCreatedAt = time.Now()
 
 		editProgress := func(text string) {
+			jobSet(jid, text)
 			editMu.Lock()
 			if sentMsgID == 0 {
 				editMu.Unlock()
@@ -3045,8 +3039,8 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 			editMu.Unlock()
 			if currentMsgID != 0 {
 				botToken := os.Getenv("BOT_TOKEN")
-				wmqueue.DeleteTgMessage(botToken, u.EffectiveChat().GetID(), int64(currentMsgID))
-				newID := wmqueue.SendTgMessage(botToken, u.EffectiveChat().GetID(), text)
+				wmqueue.DeleteTgMessage(botToken, adminChatID, int64(currentMsgID))
+				newID := wmqueue.SendTgMessage(botToken, adminChatID, text)
 				if newID != 0 {
 					editMu.Lock()
 					sentMsgID = int(newID)
@@ -3434,7 +3428,63 @@ func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
 		updateSummary()
 	}()
 
+	return nil
+}
+
+func cmdCopyChannel(ctx *ext.Context, u *ext.Update) error {
+	senderID := u.EffectiveUser().GetID()
+	a := args(u)
+
+	if len(a) < 3 {
+		reply(ctx, u,
+			"📤 *Usage:*\n\n"+
+				"`/copychannel <sourceChatID> <destChatID> <msgID>`\n"+
+				"→ Single message\n\n"+
+				"`/copychannel <sourceChatID> <destChatID> <start> <end>`\n"+
+				"→ Range of messages\n\n"+
+				"*Examples:*\n"+
+				"`/copychannel 2479194095 2588123456 5654`\n"+
+				"`/copychannel 2479194095 2588123456 1 500`\n\n"+
+				"⚡ Watermark set नसेल तर जलद (reference-copy, download न करता) पद्धत आपोआप वापरली जाईल.\n"+
+				"⚠️ Watermark set असेल तर download+reupload होईल (जास्त वेळ लागेल) — शुद्ध/जलद copy हवा असेल तर आधी /clearwatermark कर.\n"+
+				"⚠️ Bot दोन्ही channels मध्ये admin असायलाच हवा.\n"+
+				"Stop करायला: /stopuserbotdl")
+		return dispatcher.EndGroups
+	}
+	if len(a) > 4 {
+		reply(ctx, u, "❌ जास्त arguments. Format बघा: `/copychannel`")
+		return dispatcher.EndGroups
+	}
+	s, err1 := strconv.Atoi(a[2])
+	e := s
+	var err2 error
+	if len(a) == 4 {
+		e, err2 = strconv.Atoi(a[3])
+	}
+	if err1 != nil || err2 != nil {
+		reply(ctx, u, "❌ Invalid messageID/range. Positive numbers असायला हवेत.")
+		return dispatcher.EndGroups
+	}
+	if err := runCopyChannel(ctx, senderID, u.EffectiveChat().GetID(), a[0], a[1], s, e); err != nil {
+		reply(ctx, u, err.Error())
+	}
 	return dispatcher.EndGroups
+}
+
+// WebCopyChannel — Web Admin Panel साठी /copychannel.
+func WebCopyChannel(srcChatID, destChatID int64, startMsg, endMsg int) error {
+	if srcChatID == 0 || destChatID == 0 {
+		return errors.New("source आणि destination chat दोन्ही निवडा")
+	}
+	if endMsg < startMsg {
+		endMsg = startMsg
+	}
+	adminID := primaryAdminID()
+	if hasActiveProcessForUser(adminID) {
+		return errors.New("Ek download/copy job aadhich chalu ahe — Telegram limits sathi aadhi '⏹ Stop All DL' dya kiva sampaychi vat bagha")
+	}
+	return runCopyChannel(context.Background(), adminID, adminID,
+		strconv.FormatInt(srcChatID, 10), strconv.FormatInt(destChatID, 10), startMsg, endMsg)
 }
 
 // ── extractMessageID ─────────────────────────────────────────────────────────

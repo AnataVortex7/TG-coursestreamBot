@@ -54,6 +54,18 @@ func runApp(cmd *cobra.Command, args []string) {
 	db.Connect()
 	defer db.Disconnect()
 	mainLogger.Info("MongoDB connected")
+	config.InboxHook = db.InboxAdd // students messages + bot updates -> admin panel Inbox
+	{
+		grants := db.LoadAdminGrants(config.AdminPasswordHash()) // ADMIN_PASSWORD ne milalele admins
+		active := map[int64]time.Time{}
+		for id, at := range grants {
+			exp := config.AdminSessionExpiry(at)
+			if exp.IsZero() || time.Now().Before(exp) {
+				active[id] = exp
+			}
+		}
+		config.SetDynamicAdmins(active)
+	}
 
 	// ── Single-active-instance lease ──────────────────────────────────────────
 	// Redeploy var jaruna + navin instance ekach vela chalu asle tar doghe ek-ch
@@ -128,6 +140,15 @@ func runApp(cmd *cobra.Command, args []string) {
 	// Watermark worker (course offline-download flow) साठी — download-bot token
 	// आणि त्याच bot च्या स्वतःच्या client मधून resolve केलेला access_hash, दोन्ही
 	// एकत्र (mismatch टाळायला — access_hash प्रत्येक bot साठी वेगळा असतो).
+	commands.WorkerBotsList = func() []commands.WorkerBotInfo {
+		var out []commands.WorkerBotInfo
+		for _, w := range bot.Workers.Bots {
+			if w != nil && w.Self != nil {
+				out = append(out, commands.WorkerBotInfo{ID: w.Self.ID, Username: w.Self.Username})
+			}
+		}
+		return out
+	}
 	commands.GetDownloadBotForChannel = func(ctx context.Context, channelID int64) (string, int64, error) {
 		if len(bot.Workers.Bots) == 0 {
 			return "", 0, fmt.Errorf("no worker bots configured")

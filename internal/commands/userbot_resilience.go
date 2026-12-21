@@ -55,7 +55,7 @@ func isTransientConnErr(err error) bool {
 
 // effectiveUserbotKey — GetUserbotClientForUser jya userID cha client cache madhe thevto.
 func effectiveUserbotKey(userID int64) int64 {
-	if utils.Contains(config.ValueOf.AllowedUsers, userID) {
+	if utils.Contains(config.Admins(), userID) {
 		if t, ok := AdminImpersonateStore.Load(userID); ok {
 			if tid, ok2 := t.(int64); ok2 {
 				return tid
@@ -78,7 +78,7 @@ func pingUserbot(ctx context.Context, c *gotgproto.Client) bool {
 
 // isUsingSystemUserbot — admin impersonate karat nasel tar system (global) userbot vaparla jato.
 func isUsingSystemUserbot(senderID int64) bool {
-	if !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+	if !utils.Contains(config.Admins(), senderID) {
 		return false
 	}
 	_, impersonating := AdminImpersonateStore.Load(senderID)

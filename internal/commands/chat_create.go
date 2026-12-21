@@ -50,6 +50,7 @@ type ncWizard struct {
 	protect    bool
 	hide       bool
 	addBot     bool
+	plan       *db.ChatAdminPlan // panel/web: custom admin plan (nil = addBot asel tar saved default plan)
 	defaultKey string // embedded: source account (list madhe mark)
 	onDone     func(*ext.Context, *ext.Update, *asChat) // embedded: chat banlyavar callback
 	expires    time.Time
@@ -148,7 +149,7 @@ func handleNewChatWizard(ctx *ext.Context, u *ext.Update) error {
 	}
 	senderID := u.EffectiveUser().GetID()
 	w := getNCWizard(senderID)
-	if w == nil || !utils.Contains(config.ValueOf.AllowedUsers, senderID) {
+	if w == nil || !utils.Contains(config.Admins(), senderID) {
 		return dispatcher.ContinueGroups
 	}
 	text := strings.TrimSpace(msg.Text)
@@ -387,13 +388,21 @@ func ncCreate(ctx context.Context, w *ncWizard) (string, *asChat, error) {
 		}
 	}
 
-	if w.addBot {
-		if e := ncMakeBotAdmin(ctx, api, chat); e != nil {
-			warns = append(warns, "🤝 Course bot admin zala nahi: "+e.Error())
-		} else {
-			oks = append(oks, "🤝 Course bot admin banla")
-			db.BotChatPut(chat.ID, chat.Title) // bot chats registry
+	var plan *db.ChatAdminPlan
+	if w.plan != nil {
+		plan = w.plan
+	} else if w.addBot {
+		d := db.GetChatAdminPlan() // saved default (main bot + workers + extras)
+		d.MainBot = true
+		if d.MainBotPerms == (db.ChatAdminPerms{}) {
+			d.MainBotPerms = db.FullAdminPerms()
 		}
+		plan = &d
+	}
+	if plan != nil {
+		o, wr := ncApplyAdminPlan(ctx, api, chat, *plan)
+		oks = append(oks, o...)
+		warns = append(warns, wr...)
 	}
 
 	kind := "Channel"
@@ -443,6 +452,7 @@ func ncMakeBotAdmin(ctx context.Context, api *tg.Client, chat *asChat) error {
 			BanUsers:       true,
 			InviteUsers:    true,
 			PinMessages:    true,
+			ManageTopics:   true,
 		},
 		Rank: "admin",
 	})

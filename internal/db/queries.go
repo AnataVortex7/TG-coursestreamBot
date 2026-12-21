@@ -1797,7 +1797,7 @@ func SetUserbotAccess(telegramID int64, allowed bool) error {
 }
 
 func HasUserbotAccess(telegramID int64) bool {
-	if utils.Contains(config.ValueOf.AllowedUsers, telegramID) {
+	if utils.Contains(config.Admins(), telegramID) {
 		return true
 	}
 	ctx, cancel := Ctx()

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -11,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/joho/godotenv"
 	"github.com/kelseyhightower/envconfig"
@@ -19,6 +23,129 @@ import (
 )
 
 var ValueOf = &config{}
+
+// ── Runtime admins (ADMIN_PASSWORD ne milalele) ──────────────────────────────
+var (
+	adminMu       sync.RWMutex
+	dynamicAdmins = map[int64]time.Time{} // tgID -> expiry (zero = kadhich expire hot nahi)
+)
+
+func sessionExpiry() time.Time {
+	if ValueOf.AdminSessionHours <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(ValueOf.AdminSessionHours) * time.Hour)
+}
+
+// Admins — aata KHARECH admin asnare users (thread-safe copy).
+//   ADMIN_PASSWORD set nasel: ALLOWED_USERS (jasa pahile).
+//   ADMIN_PASSWORD set asel : ALLOWED_USERS paiki fakt te jyani password pathavun admin mode ON kela
+//                             ani session sampli nahi. Baki saglya velela te normal user astat.
+func Admins() []int64 {
+	adminMu.RLock()
+	defer adminMu.RUnlock()
+	if ValueOf.AdminPassword == "" {
+		return append([]int64(nil), ValueOf.AllowedUsers...)
+	}
+	out := make([]int64, 0, len(dynamicAdmins))
+	now := time.Now()
+	for _, id := range ValueOf.AllowedUsers {
+		if exp, ok := dynamicAdmins[id]; ok && (exp.IsZero() || now.Before(exp)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// RevokeAllPasswordAdmins — saglya password-admin sessions band (panel cha OFF button).
+func RevokeAllPasswordAdmins() []int64 {
+	adminMu.Lock()
+	defer adminMu.Unlock()
+	ids := make([]int64, 0, len(dynamicAdmins))
+	for id := range dynamicAdmins {
+		ids = append(ids, id)
+	}
+	dynamicAdmins = map[int64]time.Time{}
+	return ids
+}
+
+// ActiveAdminIDs — aata active password-admins.
+func ActiveAdminIDs() []int64 { return Admins() }
+
+// InboxHook — admin panel Inbox madhe save karaycha hook (run.go set karto).
+// kind: "message" (student cha msg) / "notification" (bot update).
+var InboxHook func(kind, name, username string, tgID int64, text string)
+
+func Inbox(kind, name, username string, tgID int64, text string) {
+	if h := InboxHook; h != nil {
+		h(kind, name, username, tgID, text)
+	}
+}
+
+// CanUnlockAdmin — password ne admin hou shakto ka (fakt ALLOWED_USERS madhla Telegram ID).
+func CanUnlockAdmin(id int64) bool {
+	for _, a := range ValueOf.AllowedUsers {
+		if a == id {
+			return true
+		}
+	}
+	return false
+}
+
+// GrantAdmin — password takla ki admin mode ON (expiry ASEL tar navin session suru).
+func GrantAdmin(id int64) {
+	adminMu.Lock()
+	defer adminMu.Unlock()
+	dynamicAdmins[id] = sessionExpiry()
+}
+
+// RevokeAdmin — admin mode BAND. true = to password-admin hota ani aata band zala.
+func RevokeAdmin(id int64) bool {
+	adminMu.Lock()
+	defer adminMu.Unlock()
+	exp, ok := dynamicAdmins[id]
+	if !ok {
+		return false
+	}
+	delete(dynamicAdmins, id)
+	return exp.IsZero() || time.Now().Before(exp)
+}
+
+// IsPasswordAdmin — to aata password-admin mode madhe active ahe ka.
+func IsPasswordAdmin(id int64) bool {
+	adminMu.RLock()
+	defer adminMu.RUnlock()
+	exp, ok := dynamicAdmins[id]
+	return ok && (exp.IsZero() || time.Now().Before(exp))
+}
+
+// SetDynamicAdmins — startup la DB madhun load kelele (id -> expiry).
+func SetDynamicAdmins(m map[int64]time.Time) {
+	adminMu.Lock()
+	defer adminMu.Unlock()
+	dynamicAdmins = map[int64]time.Time{}
+	for id, exp := range m {
+		dynamicAdmins[id] = exp
+	}
+}
+
+// AdminSessionExpiry — startup load sathi: granted_at pasun expiry kadhto.
+func AdminSessionExpiry(grantedAt time.Time) time.Time {
+	if ValueOf.AdminSessionHours <= 0 {
+		return time.Time{}
+	}
+	return grantedAt.Add(time.Duration(ValueOf.AdminSessionHours) * time.Hour)
+}
+
+// AdminPasswordHash — password cha sha256 (DB madhe grant sobat save hoto;
+// password badalla ki juney grants match hot nahit => radd).
+func AdminPasswordHash() string {
+	if ValueOf.AdminPassword == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(ValueOf.AdminPassword))
+	return hex.EncodeToString(h[:])
+}
 
 type allowedUsers []int64
 
@@ -51,6 +178,14 @@ type config struct {
 	UsePublicIP    bool         `envconfig:"USE_PUBLIC_IP" default:"false"`
 	AllowedUsers   allowedUsers `envconfig:"ALLOWED_USERS"`
 	MultiTokens    []string
+
+	// AdminPassword — ADMIN_PASS (Web Admin Panel cha tochi password) — bot madhe (private chat) hach text pathavla ki to user silently
+	// ADMIN banto (ALLOWED_USERS madhe nasla tari). Message delete hoto, kuthlahi reply nahi.
+	// Khup lamb random password thev. Password badalla ki junye saglye password-admins apoaap radd.
+	AdminPassword string `envconfig:"ADMIN_PASS" default:""`
+
+	// AdminSessionHours — password-admin mode kiti tasanni apoaap band hoto (default 0 = manually off karepryant chalu).
+	AdminSessionHours int `envconfig:"ADMIN_SESSION_HOURS" default:"0"`
 
 	// Admin notification email — registration requests येथे येतात
 	AdminEmail  string `envconfig:"ADMIN_EMAIL" default:""`

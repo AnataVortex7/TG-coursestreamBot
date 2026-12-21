@@ -58,6 +58,17 @@ func registerAdminCommandsAPI(api *gin.RouterGroup) {
 	cmd.POST("/adminstream", cmdAdminStreamLink)
 	cmd.POST("/addvideo", cmdAddVideos)
 	cmd.POST("/setdlimit", cmdSetDailyLimit)
+	cmd.POST("/copychannel", cmdCopyChannelAPI)
+	cmd.GET("/dialogs", cmdDialogsAPI)
+	cmd.GET("/jobs", func(c *gin.Context) { c.JSON(http.StatusOK, commands.WebListJobs()) })
+	cmd.POST("/newchat", cmdNewChatAPI)
+	cmd.GET("/adminplan", func(c *gin.Context) { c.JSON(http.StatusOK, commands.WebGetAdminPlan()) })
+	cmd.PUT("/adminplan", cmdSaveAdminPlanAPI)
+	cmd.POST("/addadmins", cmdAddAdminsAPI)
+	cmd.POST("/enableforum", cmdEnableForumAPI)
+	cmd.POST("/topicpreview", cmdTopicPreviewAPI)
+	cmd.POST("/predownload", cmdPreDownloadAPI)
+	cmd.GET("/chatoptions", cmdChatOptions)
 
 	// 5. User Guard, Device & TG Controls
 	cmd.GET("/guard/suspicious", cmdGuardSuspicious)
@@ -308,17 +319,19 @@ func cmdCreateAutoSync(c *gin.Context) {
 		SessionKey    string `json:"session_key"`
 		TopicField    string `json:"topic_field"`
 		TopicMaxWords int    `json:"topic_max_words"`
+		MirrorTopics  bool   `json:"mirror_topics"`
+		TopicRules    []db.TopicRule `json:"topic_rules"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	t, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.TopicField, req.TopicMaxWords)
+	t, warn, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.TopicField, req.TopicMaxWords, req.MirrorTopics, req.TopicRules)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "id": t.ID.Hex(), "task": t})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "id": t.ID.Hex(), "task": t, "warning": warn})
 }
 
 func cmdRunAutoSync(c *gin.Context) {
@@ -838,12 +851,13 @@ func cmdUpdateAutoSyncConfig(c *gin.Context) {
 		MirrorTopics  bool   `json:"mirror_topics"`
 		TopicField    string `json:"topic_field"`
 		TopicMaxWords int    `json:"topic_max_words"`
+		TopicRules    []db.TopicRule `json:"topic_rules"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	if err := commands.WebUpdateAutoSyncConfig(c.Param("id"), req.Name, req.SessionKey, req.Mode, req.MirrorTopics, req.TopicField, req.TopicMaxWords); err != nil {
+	if err := commands.WebUpdateAutoSyncConfig(c.Param("id"), req.Name, req.SessionKey, req.Mode, req.MirrorTopics, req.TopicField, req.TopicMaxWords, req.TopicRules); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -863,4 +877,195 @@ func cmdSetAutoSyncReplaces(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+
+// ── 7. CopyChannel / PreDownload / Chat dropdown options ─────────────────────
+
+// POST /api/admin/cmd/copychannel — /copychannel <src> <dest> <start> [end]
+func cmdCopyChannelAPI(c *gin.Context) {
+	var req struct {
+		SourceChatID int64 `json:"source_chat_id"`
+		DestChatID   int64 `json:"dest_chat_id"`
+		StartMsg     int   `json:"start_msg"`
+		EndMsg       int   `json:"end_msg"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	if req.SourceChatID == 0 || req.DestChatID == 0 || req.StartMsg < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Source chat, Destination chat aani Start Msg (>=1) dya"})
+		return
+	}
+	if req.SourceChatID == req.DestChatID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Source aani Destination vegle asave"})
+		return
+	}
+	if err := commands.WebCopyChannel(req.SourceChatID, req.DestChatID, req.StartMsg, req.EndMsg); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "CopyChannel background madhe suru zale! Progress admin Telegram chat madhe disel. Thambvayla 'Stop All DL' vapra."})
+}
+
+// POST /api/admin/cmd/predownload — /predownload <user> <course>
+func cmdPreDownloadAPI(c *gin.Context) {
+	var req struct {
+		UserID   string `json:"user_id"`
+		CourseID string `json:"course_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	if err := commands.WebPreDownload(req.UserID, req.CourseID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "Pre-download background madhe suru zale! Progress admin Telegram chat madhe disel. Thambvayla 'Stop All DL' vapra."})
+}
+
+// GET /api/admin/cmd/chatoptions — chat-ID dropdowns saathi saglya known chats
+// (saved Bot Chats + AutoSync source/dest). Duplicate IDs merge hotat.
+func cmdChatOptions(c *gin.Context) {
+	type opt struct {
+		ChatID int64  `json:"chat_id"`
+		Title  string `json:"title"`
+		From   string `json:"from"`
+	}
+	seen := map[int64]int{}
+	out := []opt{}
+	add := func(id int64, title, from string) {
+		if id == 0 {
+			return
+		}
+		title = strings.TrimSpace(title)
+		if i, ok := seen[id]; ok {
+			// better title mil'la tar replace (generic "Chat -100.." peksha)
+			if strings.HasPrefix(out[i].Title, "Chat ") && title != "" && !strings.HasPrefix(title, "Chat ") {
+				out[i].Title = title
+			}
+			return
+		}
+		if title == "" {
+			title = strconv.FormatInt(id, 10)
+		}
+		seen[id] = len(out)
+		out = append(out, opt{ChatID: id, Title: title, From: from})
+	}
+	for _, bc := range db.BotChatList() {
+		add(bc.ChatID, bc.Title, "Bot Chat")
+	}
+	if tasks, err := commands.WebListAutoSync(); err == nil {
+		for _, t := range tasks {
+			add(t.SourceID, t.SourceTitle, "AutoSync source")
+			add(t.DestID, t.DestTitle, "AutoSync dest")
+		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+
+// ── AutoSync wizard helpers ──────────────────────────────────────────────────
+
+// GET /api/admin/cmd/dialogs?session=main&refresh=1 — account che channels/groups
+func cmdDialogsAPI(c *gin.Context) {
+	list, err := commands.WebListDialogs(c.Query("session"), c.Query("refresh") == "1")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// POST /api/admin/cmd/newchat — navin channel/group (forum option)
+func cmdNewChatAPI(c *gin.Context) {
+	var req struct {
+		SessionKey string `json:"session_key"`
+		Title      string `json:"title"`
+		Kind       string `json:"kind"` // channel | group
+		About      string `json:"about"`
+		Forum      bool   `json:"forum"`
+		Protect    bool   `json:"protect"`
+		Hide       bool   `json:"hide"`
+		AddBot     bool   `json:"add_bot"`
+		Plan       *db.ChatAdminPlan `json:"plan"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	d, summary, err := commands.WebCreateChat(req.SessionKey, req.Title, req.Kind, req.Forum, req.Protect, req.Hide, req.AddBot, req.About, req.Plan)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "chat": d, "summary": summary})
+}
+
+// POST /api/admin/cmd/enableforum — existing group madhe Topics ON
+func cmdEnableForumAPI(c *gin.Context) {
+	var req struct {
+		SessionKey string `json:"session_key"`
+		ChatID     int64  `json:"chat_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ChatID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id dya"})
+		return
+	}
+	if err := commands.WebEnableForum(req.SessionKey, req.ChatID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// POST /api/admin/cmd/topicpreview — caption sathi kontha topic banel
+func cmdTopicPreviewAPI(c *gin.Context) {
+	var req struct {
+		Caption       string         `json:"caption"`
+		TopicField    string         `json:"topic_field"`
+		TopicMaxWords int            `json:"topic_max_words"`
+		TopicRules    []db.TopicRule `json:"topic_rules"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	title, via := commands.WebTopicPreview(req.Caption, req.TopicField, req.TopicMaxWords, req.TopicRules)
+	c.JSON(http.StatusOK, gin.H{"topic": title, "via": via})
+}
+
+// PUT /api/admin/cmd/adminplan — default admin plan (har navin chat sathi) save
+func cmdSaveAdminPlanAPI(c *gin.Context) {
+	var plan db.ChatAdminPlan
+	if err := c.ShouldBindJSON(&plan); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
+		return
+	}
+	if err := commands.WebSaveAdminPlan(plan); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// POST /api/admin/cmd/addadmins — existing chat madhe plan (admins) lava
+func cmdAddAdminsAPI(c *gin.Context) {
+	var req struct {
+		SessionKey string           `json:"session_key"`
+		ChatID     int64            `json:"chat_id"`
+		Plan       db.ChatAdminPlan `json:"plan"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ChatID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id dya"})
+		return
+	}
+	summary, err := commands.WebApplyAdminPlan(req.SessionKey, req.ChatID, req.Plan)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "summary": summary})
 }

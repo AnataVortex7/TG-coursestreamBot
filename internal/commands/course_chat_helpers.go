@@ -41,7 +41,7 @@ func cbChatTag(c *asChat) string {
 
 // isAdminUser — config madhil AllowedUsers paiki ahe ka.
 func isAdminUser(id int64) bool {
-	return utils.Contains(config.ValueOf.AllowedUsers, id)
+	return utils.Contains(config.Admins(), id)
 }
 
 // cbShow — button daballe asel tar tech message edit kara, nahitar navin message pathva.
