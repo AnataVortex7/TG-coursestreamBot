@@ -1023,6 +1023,33 @@ func ClearEditFloodWait(botToken string) {
 // करून editFailStreak/backoff चालवतो — त्यामुळे सलग failures (FLOOD_WAIT सकट)
 // आपोआप कमी वारंवार retry होतात, प्रत्येक tick ला निष्फळ प्रयत्न होत नाही.
 func EditTgMessage(botToken string, chatID int64, msgID int, text string) bool {
+	db.SaveProgress(chatID, msgID, text) // admin nasel tar no-op
+	if db.IsLockedAdmin(chatID) {
+		return true
+	}
+	if msgID < 0 {
+		if v, ok := virtualReal.Load(msgID); ok {
+			msgID = int(v.(int64))
+		} else {
+			// Lock astana suru zalela progress, aata unlock zala: ekdach khara message.
+			id := sendTgNow(botToken, chatID, text)
+			if id == 0 {
+				return false
+			}
+			virtualReal.Store(msgID, id)
+			return true
+		}
+	}
+	ok := editTg(botToken, chatID, msgID, text)
+	if !ok && isFinalText(text) {
+		if until, waiting := InEditFloodWait(botToken); waiting {
+			time.AfterFunc(time.Until(until)+time.Second, func() { editTg(botToken, chatID, msgID, text) })
+		}
+	}
+	return ok
+}
+
+func editTg(botToken string, chatID int64, msgID int, text string) bool {
 	if until, waiting := InEditFloodWait(botToken); waiting {
 		log.Printf("[wmqueue] EditTgMessage: skipping (FLOOD_WAIT active until %s, botToken=...%s)",
 			until.Format(time.RFC3339), lastN(botToken, 6))
@@ -1141,14 +1168,13 @@ func StartCleanupLoop() {
 // online/offline notifications साठी. Message 30 sec नंतर auto-delete होतो.
 
 func notifyAllowedUsers(text string) {
-	config.Inbox("notification", "", "", 0, text)
 	if MTProtoNotify != nil && MTProtoNotify(text) {
 		return
 	}
 	botToken := config.ValueOf.BotToken
-	for _, uid := range config.Admins() {
+	for _, uid := range db.AdminNotifyTargets(text) {
 		go func(chatID int64) {
-			msgID := SendTgMessage(botToken, chatID, text)
+			msgID := sendTgNow(botToken, chatID, text) // notification Inbox madhe aadhich aahe
 			if msgID == 0 {
 				return
 			}
@@ -1159,6 +1185,37 @@ func notifyAllowedUsers(text string) {
 }
 
 func SendTgMessage(botToken string, chatID int64, text string) int64 {
+	if db.IsLockedAdmin(chatID) {
+		// Locked admin: Telegram la kahi nahi, fakt Inbox (mhanun flood wait pan nahi).
+		id := db.NewVirtualMsgID()
+		db.SaveProgress(chatID, id, text)
+		return int64(id)
+	}
+	newID := sendTgNow(botToken, chatID, text)
+	if newID != 0 {
+		db.SaveProgress(chatID, int(newID), text)
+	}
+	return newID
+}
+
+// virtualReal — locked astana bananlela virtual ID -> unlock nantar pathavlela khara ID.
+var virtualReal sync.Map
+
+// sendFlood — sendMessage sathi flood wait (botToken + chat nusar).
+var sendFlood sync.Map
+
+func isFinalText(t string) bool {
+	return strings.HasPrefix(t, "✅") || strings.HasPrefix(t, "❌")
+}
+
+func sendTgNow(botToken string, chatID int64, text string) int64 {
+	floodKey := fmt.Sprintf("%s:%d", botToken, chatID)
+	if v, ok := sendFlood.Load(floodKey); ok && time.Now().Before(v.(time.Time)) {
+		if isFinalText(text) {
+			time.AfterFunc(time.Until(v.(time.Time)), func() { SendTgMessage(botToken, chatID, text) })
+		}
+		return 0
+	}
 	if botToken == "" || chatID == 0 || strings.TrimSpace(text) == "" {
 		log.Printf("[wmqueue] sendTgMessage: empty botToken, chatID, or text provided (skip)")
 		return 0
@@ -1200,6 +1257,9 @@ func SendTgMessage(botToken string, chatID int64, text string) int64 {
 			Result      struct {
 				MessageID int64 `json:"message_id"`
 			} `json:"result"`
+			Parameters struct {
+				RetryAfter int `json:"retry_after"`
+			} `json:"parameters"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&result)
 		resp.Body.Close()
@@ -1207,6 +1267,15 @@ func SendTgMessage(botToken string, chatID int64, text string) int64 {
 
 		if err != nil {
 			log.Printf("[wmqueue] sendTgMessage: decode error: %v", err)
+			return 0
+		}
+		if !result.OK && result.Parameters.RetryAfter > 0 {
+			wait := time.Duration(result.Parameters.RetryAfter+2) * time.Second
+			log.Printf("[wmqueue] sendTgMessage: FLOOD_WAIT %s chatID=%d", wait, chatID)
+			sendFlood.Store(floodKey, time.Now().Add(wait))
+			if isFinalText(text) {
+				time.AfterFunc(wait, func() { SendTgMessage(botToken, chatID, text) })
+			}
 			return 0
 		}
 		if !result.OK {
@@ -1258,6 +1327,14 @@ func sendTgMessagePlain(botToken string, chatID int64, text string) int64 {
 }
 
 func DeleteTgMessage(botToken string, chatID int64, msgID int64) {
+	db.DeleteProgress(chatID, int(msgID))
+	if msgID < 0 {
+		v, ok := virtualReal.LoadAndDelete(int(msgID))
+		if !ok {
+			return
+		}
+		msgID = v.(int64)
+	}
 	url := fmt.Sprintf("https://api.telegram.org/bot%s/deleteMessage", botToken)
 	payload, err := json.Marshal(map[string]interface{}{
 		"chat_id":    chatID,

@@ -60,8 +60,7 @@ func registerAdminCommandsAPI(api *gin.RouterGroup) {
 	cmd.POST("/setdlimit", cmdSetDailyLimit)
 	cmd.POST("/copychannel", cmdCopyChannelAPI)
 	cmd.GET("/dialogs", cmdDialogsAPI)
-	cmd.GET("/jobs", func(c *gin.Context) { c.JSON(http.StatusOK, commands.WebListJobs()) })
-	cmd.POST("/newchat", cmdNewChatAPI)
+	cmd.POST("/newchat-wizard", cmdNewChatAPI)
 	cmd.GET("/adminplan", func(c *gin.Context) { c.JSON(http.StatusOK, commands.WebGetAdminPlan()) })
 	cmd.PUT("/adminplan", cmdSaveAdminPlanAPI)
 	cmd.POST("/addadmins", cmdAddAdminsAPI)
@@ -979,7 +978,7 @@ func cmdDialogsAPI(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
-// POST /api/admin/cmd/newchat — navin channel/group (forum option)
+// POST /api/admin/cmd/newchat-wizard — navin channel/group (forum option)
 func cmdNewChatAPI(c *gin.Context) {
 	var req struct {
 		SessionKey string `json:"session_key"`

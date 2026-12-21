@@ -6,8 +6,7 @@
 package commands
 
 import (
-	"EverythingSuckz/fsb/config"
-	"EverythingSuckz/fsb/internal/utils"
+	"EverythingSuckz/fsb/internal/db"
 
 	"github.com/celestix/gotgproto/ext"
 	"github.com/gotd/td/tg"
@@ -41,7 +40,7 @@ func cbChatTag(c *asChat) string {
 
 // isAdminUser — config madhil AllowedUsers paiki ahe ka.
 func isAdminUser(id int64) bool {
-	return utils.Contains(config.Admins(), id)
+	return db.IsAdminActive(id)
 }
 
 // cbShow — button daballe asel tar tech message edit kara, nahitar navin message pathva.

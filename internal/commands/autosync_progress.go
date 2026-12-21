@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -298,6 +297,10 @@ func asEditProgress(adminID int64, msgID int, text string, markup tg.ReplyMarkup
 	if MainBotClient == nil {
 		return errors.New("bot client nahi")
 	}
+	db.SaveProgress(adminID, msgID, text)
+	if db.IsLockedAdmin(adminID) {
+		return nil
+	}
 	gctx := MainBotClient.CreateContext()
 	_, err := gctx.EditMessage(adminID, &tg.MessagesEditMessageRequest{
 		ID:          msgID,
@@ -465,7 +468,7 @@ func handleASProgressCb(ctx *ext.Context, u *ext.Update) error {
 	}
 	_, _ = ctx.AnswerCallback(&tg.MessagesSetBotCallbackAnswerRequest{QueryID: u.CallbackQuery.QueryID})
 	adminID := u.EffectiveUser().GetID()
-	if !utils.Contains(config.Admins(), adminID) {
+	if !db.IsAdminActive(adminID) {
 		return dispatcher.EndGroups
 	}
 	parts := strings.Split(string(u.CallbackQuery.Data), ":")

@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -149,7 +148,7 @@ func handleNewChatWizard(ctx *ext.Context, u *ext.Update) error {
 	}
 	senderID := u.EffectiveUser().GetID()
 	w := getNCWizard(senderID)
-	if w == nil || !utils.Contains(config.Admins(), senderID) {
+	if w == nil || !db.IsAdminActive(senderID) {
 		return dispatcher.ContinueGroups
 	}
 	text := strings.TrimSpace(msg.Text)

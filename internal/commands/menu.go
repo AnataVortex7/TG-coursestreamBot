@@ -474,7 +474,7 @@ func cmdUserbotStatusView(ctx *ext.Context, u *ext.Update) error {
 //   - nasel ani to admin asel tar Admin System Userbot ("main") stop + delete.
 //   - dusrya user cha kiva admin cha session kadhihi chukun delete hot nahi.
 func performUserbotLogout(chatID int64) string {
-	isAdmin := utils.Contains(config.Admins(), chatID)
+	isAdmin := db.IsAdminActive(chatID)
 
 	if doc, _ := db.GetUserBotSessionDocForUser(chatID); doc != nil && doc.Session != "" {
 		_ = db.DeleteUserBotSessionForUser(chatID)
@@ -521,7 +521,7 @@ func cmdUserbotLoginStart(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 	senderID := u.EffectiveUser().GetID()
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 
 	if isAdmin {
 		running, _, _, username, _, _ := UserbotStatus()
@@ -653,7 +653,7 @@ func finishUserbotLogin(ctx *ext.Context, u *ext.Update, senderID int64, session
 		slotOwner = ls.slotOwner
 	}
 	clearUserbotLogin(senderID)
-	if slotOwner != 0 && utils.Contains(config.Admins(), senderID) {
+	if slotOwner != 0 && db.IsAdminActive(senderID) {
 		// AutoSync extra account — admin cha system userbot / swatacha session touch hot nahi.
 		if err := db.SaveUserBotSessionForUser(sessionStr, phone, firstName, lastName, username, userID, slotOwner); err != nil {
 			reply(ctx, u, "⚠️ Login zala pan session save error: "+err.Error())
@@ -663,7 +663,7 @@ func finishUserbotLogin(ctx *ext.Context, u *ext.Update, senderID int64, session
 		reply(ctx, u, fmt.Sprintf("✅ Naya Userbot account add zala!\n\n👤 %s\n📱 %s\n🆔 %d\n\nAata /asadd madhe ha account select karta yeil.", nm, phone, userID))
 		return
 	}
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 	var err error
 	if isAdmin {
 		err = db.SaveUserBotSession(sessionStr, phone, firstName, lastName, username, userID)
@@ -868,7 +868,7 @@ func buildRootMarkup() tg.ReplyMarkupClass {
 	if len(currentRow) > 0 {
 		rows = append(rows, tg.KeyboardButtonRow{Buttons: currentRow})
 	}
-	if config.ValueOf.AdminPassword != "" {
+	if db.AdminChatPassword() != "" {
 		rows = append(rows, tg.KeyboardButtonRow{Buttons: []tg.KeyboardButtonClass{
 			&tg.KeyboardButtonCallback{Text: "🔒 Admin Mode OFF", Data: []byte("admoff")},
 		}})
@@ -1058,7 +1058,7 @@ func handleMenuNav(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 	senderID := u.EffectiveUser().GetID()
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 
 	data := string(u.CallbackQuery.Data)
 	if data == "menu:root" {
@@ -1119,7 +1119,7 @@ func handleMenuCmdInner(ctx *ext.Context, u *ext.Update) {
 		return
 	}
 	senderID := u.EffectiveUser().GetID()
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 
 	if !isAdmin {
 		if !db.HasUserbotAccess(senderID) {
@@ -1146,7 +1146,7 @@ func handleMenuCancel(ctx *ext.Context, u *ext.Update) error {
 	senderID := u.EffectiveUser().GetID()
 	clearPending(senderID)
 
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 	if isAdmin {
 		editMenu(ctx, u, "❌ Cancel केलं.", buildRootMarkup())
 	} else {
@@ -1167,7 +1167,7 @@ func handlePendingReply(ctx *ext.Context, u *ext.Update) error {
 	}
 	senderID := u.EffectiveUser().GetID()
 	// Check if user has pending action or login flow (allowed for all active users)
-	if !utils.Contains(config.Admins(), senderID) {
+	if !db.IsAdminActive(senderID) {
 		if getPending(senderID) == nil && getUserbotLogin(senderID) == nil {
 			return dispatcher.ContinueGroups
 		}

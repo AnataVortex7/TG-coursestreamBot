@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/auth"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/email"
@@ -73,7 +72,7 @@ func (m *command) LoadAdmin(d dispatcher.Dispatcher) {
 func adminOnly(fn func(*ext.Context, *ext.Update) error) func(*ext.Context, *ext.Update) error {
 	return func(ctx *ext.Context, u *ext.Update) error {
 		senderID := u.EffectiveUser().GetID()
-		if !utils.Contains(config.Admins(), senderID) {
+		if !db.IsAdminActive(senderID) {
 			ctx.Reply(u, ext.ReplyTextString("⛔ Not authorised."), nil)
 			return dispatcher.EndGroups
 		}

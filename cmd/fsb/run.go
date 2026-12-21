@@ -54,18 +54,6 @@ func runApp(cmd *cobra.Command, args []string) {
 	db.Connect()
 	defer db.Disconnect()
 	mainLogger.Info("MongoDB connected")
-	config.InboxHook = db.InboxAdd // students messages + bot updates -> admin panel Inbox
-	{
-		grants := db.LoadAdminGrants(config.AdminPasswordHash()) // ADMIN_PASSWORD ne milalele admins
-		active := map[int64]time.Time{}
-		for id, at := range grants {
-			exp := config.AdminSessionExpiry(at)
-			if exp.IsZero() || time.Now().Before(exp) {
-				active[id] = exp
-			}
-		}
-		config.SetDynamicAdmins(active)
-	}
 
 	// ── Single-active-instance lease ──────────────────────────────────────────
 	// Redeploy var jaruna + navin instance ekach vela chalu asle tar doghe ek-ch

@@ -45,11 +45,11 @@ import (
 // mainReplyKeyboardForUser — युझरच्या रोलनुसार (Admin / Userbot Access / Normal Student)
 // चॅट बारमध्ये फक्त तेवढीच बटने दाखवतो जी त्याला वापराची परवानगी आहे.
 func mainReplyKeyboardForUser(chatID int64) tg.ReplyMarkupClass {
-	isAdmin := len(config.ValueOf.AllowedUsers) == 0 || utils.Contains(config.Admins(), chatID)
+	isAdmin := len(config.ValueOf.AllowedUsers) == 0 || db.IsAdminActive(chatID)
 	hasUserbot := db.HasUserbotAccess(chatID)
 
 	if isAdmin {
-		return &tg.ReplyKeyboardMarkup{
+		kb := &tg.ReplyKeyboardMarkup{
 			Resize: true,
 			Rows: []tg.KeyboardButtonRow{
 				{Buttons: []tg.KeyboardButtonClass{
@@ -69,6 +69,11 @@ func mainReplyKeyboardForUser(chatID int64) tg.ReplyMarkupClass {
 				}},
 			},
 		}
+		if db.AdminChatPassword() != "" {
+			last := &kb.Rows[len(kb.Rows)-1]
+			last.Buttons = append(last.Buttons, &tg.KeyboardButton{Text: adminCloseLabel})
+		}
+		return kb
 	}
 
 	if hasUserbot {
@@ -372,7 +377,7 @@ func handleCatalogCallbackInner(ctx *ext.Context, u *ext.Update) (retErr error) 
 		_ = handleReplaceCallback(ctx, u, chatID, parts)
 
 	case "userbot_rm_watermark":
-		isAdminRM := utils.Contains(config.Admins(), chatID)
+		isAdminRM := db.IsAdminActive(chatID)
 		clearWatermarkForUser(chatID, isAdminRM)
 		text, markup := renderPremiumMenuView(chatID)
 		editCatalogMessage(ctx, u, "✅ Watermark clear केला!\n\n"+text, markup)
@@ -380,7 +385,7 @@ func handleCatalogCallbackInner(ctx *ext.Context, u *ext.Update) (retErr error) 
 	case "userbot_rm_sendchannel":
 		// [NEW] Destination (send) channel काढतो — पुढचे downloads परत फक्त bot chat मध्ये जातील.
 		clearSendChannelForUser(chatID)
-		if utils.Contains(config.Admins(), chatID) {
+		if db.IsAdminActive(chatID) {
 			sendChannelStore.Delete("id")
 			_ = db.SetSettingInt64("send_channel_id", 0)
 		}
@@ -404,7 +409,7 @@ func handleCatalogCallbackInner(ctx *ext.Context, u *ext.Update) (retErr error) 
 		
 	default:
 		if strings.HasPrefix(parts[0], "ub_logout") {
-			if !utils.Contains(config.Admins(), chatID) {
+			if !db.IsAdminActive(chatID) {
 				answerCatalogError(ctx, u, fmt.Errorf("⛔ Fakt admin"))
 				return dispatcher.EndGroups
 			}
@@ -1195,8 +1200,7 @@ func submitGiftCardPurchase(ctx *ext.Context, u *ext.Update, chatID int64, cours
 	)
 	botClient := MainBotClient
 	if botClient != nil {
-		config.Inbox("notification", "", "", 0, notifyMsg)
-		for _, adminID := range config.Admins() {
+		for _, adminID := range db.AdminNotifyTargets(notifyMsg) {
 			adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 			if adminPeer == nil {
 				continue
@@ -1306,8 +1310,7 @@ func alertAdminsUnwatermarkedDelivery(ctx *ext.Context, dbUser *db.User, course 
 			"👉 `/colabstatus` check करा आणि worker परत सुरू करा.",
 		course.Title, dbUser.FullName, dbUser.Mobile,
 	)
-	config.Inbox("notification", "", "", 0, msg)
-	for _, adminID := range config.Admins() {
+	for _, adminID := range db.AdminNotifyTargets(msg) {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {
 			continue
@@ -2355,7 +2358,7 @@ func isMessageNotModifiedErr(err error) bool {
 }
 
 func renderPremiumMenuView(userID int64) (string, tg.ReplyMarkupClass) {
-	isAdmin := utils.Contains(config.Admins(), userID)
+	isAdmin := db.IsAdminActive(userID)
 
 	statusStr := "❌ Not Connected (Login Required)"
 	if doc, _ := db.GetUserBotSessionDocForUser(userID); doc != nil && doc.Session != "" && doc.Key == fmt.Sprintf("user_%d", userID) {
@@ -2500,7 +2503,7 @@ func renderImpersonateMenu(senderID int64) (string, tg.ReplyMarkupClass) {
 
 
 func renderUserbotStatusDetailView(userID int64) (string, tg.ReplyMarkupClass) {
-	isAdmin := utils.Contains(config.Admins(), userID)
+	isAdmin := db.IsAdminActive(userID)
 
 	statusStr := "❌ Not Connected (Login Required)"
 	phoneStr := "(None)"

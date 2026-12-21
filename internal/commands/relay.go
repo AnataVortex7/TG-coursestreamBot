@@ -19,10 +19,10 @@ import (
 	"fmt"
 	"math/rand"
 	"strings"
+	"sync"
+	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
-	"EverythingSuckz/fsb/internal/utils"
 
 	"github.com/celestix/gotgproto/dispatcher"
 	"github.com/celestix/gotgproto/dispatcher/handlers"
@@ -67,8 +67,7 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 
-	adminIDs := config.Admins()
-	isAdmin  := utils.Contains(config.Admins(), senderID)
+	isAdmin  := db.IsAdminActive(senderID)
 
 	// ── Admin reply → User ───────────────────────────────────────────────────
 	// Admin ने reply केला का? ReplyTo असेल तर त्या message ID वरून user शोधतो
@@ -87,7 +86,7 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 	}
 
 	// ── Allowed user → normal bot flow ──────────────────────────────────────
-	if isAdmin || utils.Contains(config.Admins(), senderID) {
+	if isAdmin || db.IsAdminActive(senderID) {
 		return dispatcher.ContinueGroups
 	}
 
@@ -105,75 +104,94 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 
-	// ── Unknown user → Admin ला forward करा ─────────────────────────────────
+	// ── Unknown user → Inbox + active admins ──────────────────────────────
+	relayToAdmins(ctx, u)
+
+	// User ला confirm करा
+	ctx.Reply(u, ext.ReplyTextString(relayAckText), nil)
+	return dispatcher.EndGroups
+}
+
+const relayAckText = "✅ तुमचा message admin ला पोहोचला. लवकरच reply येईल."
+
+// Spam protection: ekा user kadun 10 minitat jastit jast 30 messages.
+const (
+	relayLimit  = 30
+	relayWindow = 10 * time.Minute
+)
+
+var (
+	relayMu   sync.Mutex
+	relaySeen = map[int64][]time.Time{}
+)
+
+func relayAllowed(id int64) bool {
+	relayMu.Lock()
+	defer relayMu.Unlock()
+	if len(relaySeen) > 10000 {
+		relaySeen = map[int64][]time.Time{}
+	}
+	var keep []time.Time
+	for _, t := range relaySeen[id] {
+		if time.Since(t) < relayWindow {
+			keep = append(keep, t)
+		}
+	}
+	ok := len(keep) < relayLimit
+	if ok {
+		keep = append(keep, time.Now())
+	}
+	relaySeen[id] = keep
+	return ok
+}
+
+// relayToAdmins — message Admin Inbox madhe save karto ani active (unlocked)
+// admins na forward karto. Registered asel/nasel, doghansathi.
+func relayToAdmins(ctx *ext.Context, u *ext.Update) {
+	msg := u.EffectiveMessage
+	user := u.EffectiveUser()
+	if msg == nil || user == nil || !relayAllowed(user.GetID()) {
+		return
+	}
+	senderID := user.GetID()
+	name := strings.TrimSpace(user.FirstName + " " + user.LastName)
+
+	media := ""
+	if msg.Media != nil {
+		media = gateDescribeMsg(&tg.Message{Media: msg.Media})
+	}
+	db.SaveAdminInbox(db.AdminInboxItem{
+		Type: db.InboxMessage, TGID: senderID, Name: name, Username: user.Username,
+		MsgID: msg.ID, Text: msg.Message.Message, Media: media,
+	})
+
 	botClient := MainBotClient
 	if botClient == nil {
-		return dispatcher.EndGroups
-	}
-
-	// User चे नाव बनवतो
-	user    := u.EffectiveUser()
-	name    := user.FirstName
-	if user.LastName != "" {
-		name += " " + user.LastName
-	}
-	// Admin Panel Inbox madhe nehmi save (admin Telegram var active nasla tari disel + reply deta yeil)
-	{
-		inboxText := strings.TrimSpace(msg.Text)
-		if msg.Media != nil {
-			if inboxText != "" {
-				inboxText += "\n"
-			}
-			inboxText += "[📎 student ne media/file pathavli — ti Telegram admin mode ON asatana forward hote]"
-		}
-		if !config.CanUnlockAdmin(senderID) { // admin cha swatacha test message inbox madhe nako
-			config.Inbox("message", name, user.Username, senderID, inboxText)
-		}
+		return
 	}
 	if user.Username != "" {
 		name += " (@" + user.Username + ")"
 	}
-
-	// Koni admin Telegram var active nahi (password mode) — Telegram var kahi pathvat nahi,
-	// user la normal confirm; message panel Inbox madhe aahe.
-	if len(adminIDs) == 0 {
-		ctx.Reply(u, ext.ReplyTextString("✅ तुमचा message admin ला पोहोचला. लवकरच reply येईल."), nil)
-		return dispatcher.EndGroups
-	}
-
 	header := fmt.Sprintf("📩 Message from: %s\nTG ID: %d", name, senderID)
 
-	for _, adminID := range adminIDs {
+	for _, adminID := range db.ActiveAdminIDs() {
+		if adminID == senderID {
+			continue
+		}
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
-		if adminPeer == nil {
-			continue
-		}
-
-		// Header message पाठवतो
-		headerResult, err := botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
-			Peer:     adminPeer,
-			Message:  header,
-			RandomID: rand.Int63(),
-		})
-		_ = headerResult
-
-		// Original message forward करतो
 		fromPeer := ctx.PeerStorage.GetInputPeerById(senderID)
-		if fromPeer == nil {
+		if adminPeer == nil || fromPeer == nil {
 			continue
 		}
-
+		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+			Peer: adminPeer, Message: header, RandomID: rand.Int63(),
+		})
 		fwdResult, err := botClient.API().MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
-			FromPeer: fromPeer,
-			ID:       []int{msg.ID},
-			ToPeer:   adminPeer,
-			RandomID: []int64{rand.Int63()},
+			FromPeer: fromPeer, ID: []int{msg.ID}, ToPeer: adminPeer, RandomID: []int64{rand.Int63()},
 		})
 		if err != nil {
 			continue
 		}
-
-		// Forwarded message का ID निकालतो — reply map साठी
 		if updates, ok := fwdResult.(*tg.Updates); ok {
 			for _, upd := range updates.Updates {
 				if newMsg, ok2 := upd.(*tg.UpdateNewMessage); ok2 {
@@ -184,10 +202,6 @@ func handleRelay(ctx *ext.Context, u *ext.Update) error {
 			}
 		}
 	}
-
-	// User ला confirm करा
-	ctx.Reply(u, ext.ReplyTextString("✅ तुमचा message admin ला पोहोचला. लवकरच reply येईल."), nil)
-	return dispatcher.EndGroups
 }
 
 // sendReplyToUser — admin चे reply user ला पाठवतो (text + media दोन्ही handle)

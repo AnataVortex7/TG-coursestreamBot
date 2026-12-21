@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"EverythingSuckz/fsb/internal/db"
-	"EverythingSuckz/fsb/internal/utils"
 
 	"github.com/gotd/td/tg"
 )
@@ -62,9 +61,7 @@ func ncMakeAdminByUsername(ctx context.Context, api *tg.Client, chat *asChat, us
 	if username == "" {
 		return fmt.Errorf("username rikama")
 	}
-	rp, err := utils.ExecuteWithFloodWait(ctx, func() (*tg.ContactsResolvedPeer, error) {
-		return api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
-	})
+	rp, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 	if err != nil {
 		return fmt.Errorf("@%s resolve zala nahi: %w", username, err)
 	}
@@ -92,13 +89,11 @@ func ncMakeAdminByUsername(ctx context.Context, api *tg.Client, chat *asChat, us
 	if r := []rune(rank); len(r) > 16 {
 		rank = string(r[:16])
 	}
-	_, err = utils.ExecuteWithFloodWait(ctx, func() (tg.UpdatesClass, error) {
-		return api.ChannelsEditAdmin(ctx, &tg.ChannelsEditAdminRequest{
-			Channel:     chat.Input,
-			UserID:      &tg.InputUser{UserID: target.ID, AccessHash: target.AccessHash},
-			AdminRights: ncRights(perms),
-			Rank:        rank,
-		})
+	_, err = api.ChannelsEditAdmin(ctx, &tg.ChannelsEditAdminRequest{
+		Channel:     chat.Input,
+		UserID:      &tg.InputUser{UserID: target.ID, AccessHash: target.AccessHash},
+		AdminRights: ncRights(perms),
+		Rank:        rank,
 	})
 	return err
 }

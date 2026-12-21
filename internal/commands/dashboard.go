@@ -104,6 +104,9 @@ func (d *DashboardManager) triggerRender() {
 		}
 	} else {
 		success := wmqueue.EditTgMessage(d.botToken, d.adminChatID, d.activeMsgID, text)
+		if _, waiting := wmqueue.InEditFloodWait(d.botToken); !success && waiting {
+			return
+		}
 		if success {
 			d.lastEditTime = time.Now()
 			d.editCount++

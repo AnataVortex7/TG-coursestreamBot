@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"EverythingSuckz/fsb/internal/db"
 	"context"
 	"fmt"
 	"regexp"
@@ -62,7 +63,7 @@ func sendLink(ctx *ext.Context, u *ext.Update) error {
 	if peerChatId.Type != int(storage.TypeUser) {
 		return dispatcher.EndGroups
 	}
-	if len(config.ValueOf.AllowedUsers) != 0 && !utils.Contains(config.Admins(), chatId) {
+	if len(config.ValueOf.AllowedUsers) != 0 && !db.IsAdminActive(chatId) {
 		return dispatcher.ContinueGroups
 	}
 

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 
 	"github.com/celestix/gotgproto/dispatcher"
@@ -161,7 +160,7 @@ func cmdUnlinkTG(ctx *ext.Context, u *ext.Update) error {
 			"आता user deep-link किंवा /settg ने परत link करू शकतो.",
 		identifier, oldTgID, adminName,
 	)
-	for _, adminID := range getAdminIDs() {
+	for _, adminID := range db.AdminNotifyTargets(logMsg) {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {
 			continue
@@ -200,12 +199,6 @@ func istLoc() *time.Location {
 	return loc
 }
 
-func getAdminIDs() []int64 {
-	if MainBotClient == nil {
-		return nil
-	}
-	return []int64{MainBotClient.Self.ID}
-}
 
 func sendAdminAlert(ctx *ext.Context, user *db.User, score int) {
 	botClient := MainBotClient
@@ -238,8 +231,7 @@ func sendAdminAlert(ctx *ext.Context, user *db.User, score int) {
 		score, consecutive, usedToday, identifier,
 	)
 
-	adminIDs := getAdminIDs()
-	config.Inbox("notification", "", "", 0, msg)
+	adminIDs := db.AdminNotifyTargets(msg)
 	for _, adminID := range adminIDs {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {

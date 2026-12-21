@@ -388,6 +388,8 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	// Messaging — admin user la message pathavto
 	api.POST("/send-message", adminSendMessageToUser)
 
+	registerAdminInboxAPI(api) // Admin Inbox
+
 	// ─── Broadcast ───────────────────────────────────────────────────────────
 	api.POST("/broadcast", adminBroadcast)
 	api.GET("/announcements", adminListAnnouncements)
@@ -429,7 +431,6 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	// ── GitHub Actions workspaces (auto start/stop watermark workers) ───
 	registerGHWorkersAdmin(api)
 	registerAdminCommandsAPI(api)
-	registerAdminInboxAPI(api)
 }
 
 // GET /api/admin/settings/colab

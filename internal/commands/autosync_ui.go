@@ -23,7 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -201,7 +200,7 @@ func handleAutoSyncWizard(ctx *ext.Context, u *ext.Update) error {
 	}
 	senderID := u.EffectiveUser().GetID()
 	w := getASWizard(senderID)
-	if w == nil || !utils.Contains(config.Admins(), senderID) {
+	if w == nil || !db.IsAdminActive(senderID) {
 		return dispatcher.ContinueGroups
 	}
 	if getNCWizard(senderID) != nil {

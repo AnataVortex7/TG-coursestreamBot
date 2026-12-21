@@ -67,7 +67,7 @@ func start(ctx *ext.Context, u *ext.Update) error {
 		MaybePromptAutoDelivery(ctx, chatId)
 	}()
 
-	if len(config.ValueOf.AllowedUsers) != 0 && !utils.Contains(config.Admins(), chatId) {
+	if len(config.ValueOf.AllowedUsers) != 0 && !db.IsAdminActive(chatId) {
 		ctx.Reply(u, ext.ReplyTextString(
 			"👋 Namaskar!\n\nखाली तुमचा message किंवा file पाठवा — ते admin ला जाईल आणि लवकरच reply मिळेल.",
 		), &ext.ReplyOpts{Markup: mainReplyKeyboardForUser(chatId)})
@@ -584,8 +584,7 @@ func sendDownloadNotification(ctx *ext.Context, user *db.User, msg *tg.Message, 
 		courseLimit,
 	)
 
-	adminIDs := config.Admins()
-	config.Inbox("notification", "", "", 0, notifyMsg)
+	adminIDs := db.AdminNotifyTargets(notifyMsg)
 	for _, adminID := range adminIDs {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {
@@ -619,8 +618,7 @@ func notifyOwnerNotLinked(ctx *ext.Context, tokenStr string, tgName string, tgCh
 				"User ला /register करायला सांगा.",
 			tgName, tgChatID,
 		)
-		config.Inbox("notification", "", "", 0, msg)
-		for _, adminID := range config.Admins() {
+		for _, adminID := range db.AdminNotifyTargets(msg) {
 			adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 			if adminPeer == nil {
 				continue
@@ -662,8 +660,7 @@ func notifyOwnerNotLinked(ctx *ext.Context, tokenStr string, tgName string, tgCh
 		settgCmd,
 	)
 
-	config.Inbox("notification", "", "", 0, notifyMsg)
-	for _, adminID := range config.Admins() {
+	for _, adminID := range db.AdminNotifyTargets(notifyMsg) {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {
 			continue
@@ -713,8 +710,7 @@ func notifyOwnerNoAccess(ctx *ext.Context, user *db.User, course *db.Course, cou
 		grantCmd,
 	)
 
-	adminIDs := config.Admins()
-	config.Inbox("notification", "", "", 0, notifyMsg)
+	adminIDs := db.AdminNotifyTargets(notifyMsg)
 	for _, adminID := range adminIDs {
 		adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 		if adminPeer == nil {
@@ -760,8 +756,7 @@ func handleContactDeepLink(ctx *ext.Context, u *ext.Update, chatID int64, userID
 			"🌐 New Contact Request (via Website)\n👤 Telegram: %s\nTG ID: %d%s\n\n👇 User चा message खाली येईल — reply करायला त्या message ला reply करा.",
 			name, chatID, siteInfo,
 		)
-		config.Inbox("notification", "", "", 0, header)
-		for _, adminID := range config.Admins() {
+		for _, adminID := range db.AdminNotifyTargets(header) {
 			adminPeer := ctx.PeerStorage.GetInputPeerById(adminID)
 			if adminPeer == nil {
 				continue
@@ -832,7 +827,7 @@ func handleReplyKeyboardButton(ctx *ext.Context, u *ext.Update) error {
 	}
 
 	chatID := u.EffectiveChat().GetID()
-	isAdmin := len(config.ValueOf.AllowedUsers) == 0 || utils.Contains(config.Admins(), chatID)
+	isAdmin := len(config.ValueOf.AllowedUsers) == 0 || db.IsAdminActive(chatID)
 
 	switch txt {
 	case "📚 Courses":

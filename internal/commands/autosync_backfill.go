@@ -24,7 +24,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -815,7 +814,7 @@ func handleASFixCb(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 	adminID := u.EffectiveUser().GetID()
-	if !utils.Contains(config.Admins(), adminID) {
+	if !db.IsAdminActive(adminID) {
 		_, _ = ctx.AnswerCallback(&tg.MessagesSetBotCallbackAnswerRequest{QueryID: u.CallbackQuery.QueryID})
 		return dispatcher.EndGroups
 	}

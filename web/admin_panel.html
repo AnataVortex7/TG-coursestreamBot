@@ -267,11 +267,11 @@
       <div class="nav-item" id="nav-access" onclick="goto('access',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>Access Control
       </div>
+      <div class="nav-item" id="nav-inbox" onclick="goto('inbox',this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M4 14h5l1 3h4l1-3h5"/></svg>Inbox <span id="inboxBadge" style="display:none;margin-left:auto;background:#e5484d;color:#fff;border-radius:10px;padding:0 7px;font-size:11px"></span>
+      </div>
       <div class="nav-item" id="nav-broadcast" onclick="goto('broadcast',this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22l-4-9-9-4 20-7z"/></svg>Broadcast
-      </div>
-      <div class="nav-item" id="nav-inbox" onclick="goto('inbox',this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>Inbox <span id="inbox-badge" style="display:none;background:#ef4444;color:#fff;border-radius:10px;padding:0 7px;font-size:11px;margin-left:6px"></span>
       </div>
       <div class="nav-section">Integrations</div>
       <div class="nav-item" id="nav-tglogin" onclick="goto('tglogin',this)">
@@ -357,6 +357,25 @@
     </div>
 
     <!-- USERS -->
+    <div class="page" id="page-inbox">
+      <div class="page-header">
+        <div class="page-title">📥 Inbox</div>
+        <div class="page-sub">User messages, notifications ani progress</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <select id="inboxType" onchange="loadInbox()">
+          <option value="">Sagle</option>
+          <option value="message">Messages</option>
+          <option value="notification">Notifications</option>
+          <option value="progress">Progress</option>
+          <option value="reply">Maze replies</option>
+        </select>
+        <button class="btn" onclick="markInboxRead()">Sagle read kara</button>
+        <button class="btn btn-danger" onclick="tgModeOff()">🔒 Telegram Admin Mode OFF</button>
+      </div>
+      <div id="inboxList"></div>
+    </div>
+
     <div class="page" id="page-users">
       <div class="page-header">
         <div class="page-title">Users</div>
@@ -822,32 +841,6 @@
       </div>
     </div>
 
-    <!-- BOT CONTROLS & TELEGRAM COMMANDS -->
-    <div class="page" id="page-inbox">
-      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-        <div>
-          <div class="page-title">📥 Inbox — Students Messages &amp; Bot Updates</div>
-          <div class="page-sub">Telegram admin mode OFF asla tari saglya student messages ani updates ithe disatat. Tithun reply deta yeto.</div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm" onclick="inboxMarkAll()">✔ Mark all read</button>
-          <button class="btn btn-primary btn-sm" onclick="loadInbox()">🔄 Refresh</button>
-        </div>
-      </div>
-
-      <div class="card" id="tgmode-card" style="padding:14px 18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-        <div id="tgmode-text" style="font-size:13px">⏳ Telegram admin mode status...</div>
-        <button class="btn btn-danger btn-sm" id="tgmode-off-btn" style="display:none" onclick="tgModeOff()">🔒 Telegram Admin Mode OFF</button>
-      </div>
-
-      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-        <button class="btn btn-sm inbox-tab" data-k="message" onclick="setInboxTab('message')">💬 Messages</button>
-        <button class="btn btn-sm inbox-tab" data-k="notification" onclick="setInboxTab('notification')">🔔 Updates</button>
-        <button class="btn btn-sm inbox-tab" data-k="" onclick="setInboxTab('')">All</button>
-      </div>
-      <div id="inbox-list">Loading...</div>
-    </div>
-
     <div class="page" id="page-botcontrols">
       <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div>
@@ -855,11 +848,6 @@
           <div class="page-sub">Sarv Telegram admin commands directly website varun control kara</div>
         </div>
         <button class="btn btn-primary btn-sm" onclick="loadBotControls()">🔄 Refresh</button>
-      </div>
-
-      <div id="jobs-banner" class="card" style="display:none;padding:16px;margin-bottom:16px;border-left:4px solid #6c63ff;background:#f8f7ff">
-        <div style="font-weight:700;font-size:14px">⏳ Running / Recent Jobs <span style="font-weight:400;font-size:11px;color:#888">(live — Telegram la extra call jat nahi)</span></div>
-        <div id="jobs-body" style="margin-top:10px;display:flex;flex-direction:column;gap:10px"></div>
       </div>
 
       <!-- Live Toggles -->
@@ -1574,15 +1562,14 @@ function goto(name, el) {
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
   if (el) el.classList.add('active');
+  if (name==='inbox')       { inboxLast=''; loadInbox(); refreshInboxBadge(); }
   if (name==='users')       loadUsers();
   if (name==='courses')     loadCourses();
   if (name==='sessions')    loadSessions();
   if (name==='stats')       loadDetailStats();
   if (name==='access')      { loadUsers(); loadCourses(); }
   if (name==='tglogin')     loadTGStatus();
-  if (name==='botcontrols') { loadBotControls(); startJobsPoll(); }
-  else stopJobsPoll();
-  if (name==='inbox')       loadInbox();
+  if (name==='botcontrols') loadBotControls();
   if (name==='autosync')    { loadAutoSync(); startASAutoRefresh(); }
   else stopASAutoRefresh();
   if (name==='chatsguard')  loadChatsGuard();
@@ -1592,6 +1579,75 @@ function goto(name, el) {
   if (name==='urlmonitor')  { loadURLMonitor(); startUMAutoRefresh(); }
   else stopUMAutoRefresh();
 }
+
+// ─── Inbox ────────────────────────────────────────────────────────────────────
+// Panel fakt Mongo vachto — Telegram la call nahi, mhanun flood wait nahi.
+let inboxLast='';
+async function loadInbox(){
+  const box=document.getElementById('inboxList');
+  try{
+    const res=await api('/inbox?type='+encodeURIComponent(document.getElementById('inboxType').value));
+    const items=await res.json();
+    if(!res.ok) throw new Error(items.error||'Error');
+    const sig=JSON.stringify(items);
+    if(sig===inboxLast) return;               // badal nasel tar redraw nako
+    inboxLast=sig;
+    box.innerHTML=items.map(it=>{
+      const who=it.type==='message'?esc((it.name||'User')+(it.username?' (@'+it.username+')':'')+' · '+it.tg_id)
+        :it.type==='reply'?'Reply → '+esc(it.tg_id)
+        :it.type==='progress'?'⏳ Progress':'🔔 Notification';
+      const file=it.media?'<a class="btn" href="/api/admin/inbox/'+it.id+'/file">⬇ '+esc(it.media)+'</a> ':'';
+      const reply=it.type==='message'?'<button class="btn" onclick="replyInbox('+jsq(it.tg_id)+')">Reply</button> ':'';
+      const act=it.action?'<button class="btn" onclick="inboxAct('+jsq(it.id)+')">'+(it.action==='settg'?'✅ Link approve':'✅ Access dya')+'</button>':'';
+      return '<div style="border:1px solid rgba(128,128,128,.3);border-left:3px solid '+(it.read?'transparent':'#6c63ff')+';border-radius:8px;padding:10px 12px;margin-bottom:8px">'
+        +'<div style="font-size:12px;opacity:.7">'+who+' · '+esc(new Date(it.time).toLocaleString())+'</div>'
+        +'<div style="white-space:pre-wrap;word-break:break-word;margin:6px 0">'+esc(it.text)+'</div>'
+        +file+reply+act+' <button class="btn" onclick="inboxDel('+jsq(it.id)+')">🗑</button></div>';
+    }).join('')||'<p>Kahi nahi.</p>';
+  }catch(e){ toast(e.message,'error'); }
+}
+async function refreshInboxBadge(){
+  try{
+    const res=await api('/inbox/unread'); if(!res.ok) return;
+    const n=(await res.json()).unread, b=document.getElementById('inboxBadge');
+    b.textContent=n>99?'99+':n; b.style.display=n?'inline-block':'none';
+  }catch(e){}
+}
+async function inboxPost(path,body){
+  const res=await api(path,{method:'POST',body:JSON.stringify(body||{})});
+  const d=await res.json();
+  if(!res.ok) throw new Error(d.error||'Error');
+  return d;
+}
+async function markInboxRead(){
+  try{ await inboxPost('/inbox/read'); loadInbox(); refreshInboxBadge(); }catch(e){ toast(e.message,'error'); }
+}
+async function replyInbox(tgId){
+  const text=prompt('Reply ('+tgId+'):'); if(!text) return;
+  try{ await inboxPost('/inbox/reply',{tg_id:tgId,text}); toast('Reply pathavla'); loadInbox(); }catch(e){ toast(e.message,'error'); }
+}
+async function inboxAct(id){
+  try{
+    const d=await inboxPost('/inbox/'+id+'/action');
+    if(d.linked){ toast('Account link zala'); return; }
+    const m=prompt('Kiti mahine access? (0 = permanent)'); if(m===null) return;
+    const months=Number(m); if(!m.trim()||!Number.isInteger(months)||months<0){ toast('Sankhya taka','error'); return; }
+    await inboxPost('/access/grant',{user_id:d.user_id,course_id:d.course_id,months,send_to_telegram:false});
+    toast('Access dila');
+  }catch(e){ toast(e.message,'error'); }
+}
+async function inboxDel(id){
+  if(!confirm('Delete karaycha?')) return;
+  try{ const res=await api('/inbox/'+id,{method:'DELETE'}); if(!res.ok) throw new Error('Delete zala nahi'); loadInbox(); refreshInboxBadge(); }
+  catch(e){ toast(e.message,'error'); }
+}
+async function tgModeOff(){
+  try{ const d=await inboxPost('/inbox/tgmode-off'); toast('Admin mode OFF ('+d.turned_off+')'); }catch(e){ toast(e.message,'error'); }
+}
+// Inbox page ughdi astana 4 sec, badge 30 sec.
+setInterval(()=>{ if(!document.hidden && document.getElementById('page-inbox').classList.contains('active')) loadInbox(); },4000);
+setInterval(()=>{ if(!document.hidden) refreshInboxBadge(); },30000);
+setTimeout(refreshInboxBadge,1500);
 
 // ─── Toast ────────────────────────────────────────────────────────────────────
 function toast(msg, type='success') {
@@ -3366,106 +3422,6 @@ function fillSelectsWithUsers(ids) {
   ids.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = opts; });
 }
 
-// ═══════════ INBOX (students messages + bot updates) ═══════════
-let inboxTab = 'message';
-function setInboxTab(k) { inboxTab = k; loadInbox(); }
-
-async function refreshInboxBadge() {
-  try {
-    const r = await cmdApi('/inbox/unread');
-    const n = (r.unread_messages || 0) + (r.unread_notifications || 0);
-    const b = document.getElementById('inbox-badge');
-    if (b) { b.textContent = n; b.style.display = n ? 'inline-block' : 'none'; }
-  } catch {}
-}
-
-async function loadTgMode() {
-  try {
-    const r = await cmdApi('/tgmode');
-    const t = document.getElementById('tgmode-text');
-    const btn = document.getElementById('tgmode-off-btn');
-    if (!r.password_mode) { t.innerHTML = 'ℹ️ Telegram admin mode: <b>ALLOWED_USERS</b> nehmi admin (ADMIN_PASS set nahi).'; btn.style.display = 'none'; return; }
-    if (r.active_ids && r.active_ids.length) {
-      t.innerHTML = '🟢 Telegram admin mode <b>ON</b> — ' + r.active_ids.map(i => '<code>' + esc(i) + '</code>').join(', ');
-      btn.style.display = '';
-    } else {
-      t.innerHTML = '⚪ Telegram admin mode <b>OFF</b> — bot normal user sarkha vagto. (Bot madhe ADMIN_PASS pathavla ki ON hoto)';
-      btn.style.display = 'none';
-    }
-  } catch (e) { document.getElementById('tgmode-text').textContent = e.message; }
-}
-async function tgModeOff() {
-  if (!confirm('Telegram admin mode band karaycha?')) return;
-  try { const r = await cmdApi('/tgmode/off', { method: 'POST' }); toast('Admin mode OFF (' + r.turned_off + ')'); loadTgMode(); } catch (e) { toast(e.message, 'error'); }
-}
-
-async function loadInbox() {
-  document.querySelectorAll('.inbox-tab').forEach(b => { b.classList.toggle('btn-primary', b.dataset.k === inboxTab); });
-  loadTgMode();
-  const box = document.getElementById('inbox-list');
-  try {
-    const r = await cmdApi('/inbox' + (inboxTab ? '?kind=' + inboxTab : ''));
-    const n = (r.unread_messages || 0) + (r.unread_notifications || 0);
-    const b = document.getElementById('inbox-badge');
-    if (b) { b.textContent = n; b.style.display = n ? 'inline-block' : 'none'; }
-    const items = r.items || [];
-    if (!items.length) { box.innerHTML = '<div class="card" style="padding:18px;color:#888">Kahi nahi.</div>'; return; }
-    box.innerHTML = items.map(it => {
-      const when = new Date(it.created_at).toLocaleString();
-      const isMsg = it.kind === 'message';
-      const head = isMsg
-        ? `💬 <b>${esc(it.name || 'User')}</b> ${it.username ? '(@' + esc(it.username) + ')' : ''} <code>TG ${esc(it.tg_id)}</code>`
-        : '🔔 <b>Bot update</b>';
-      const replies = (it.replies || []).map(x => `<div style="margin:6px 0 0 18px;padding:6px 10px;background:#eef2ff;border-radius:8px;font-size:12px">↩️ ${esc(x.text)} <span style="color:#888">${new Date(x.at).toLocaleString()}</span></div>`).join('');
-      return `<div class="card" style="padding:14px 16px;margin-bottom:10px;${it.read ? '' : 'border-left:4px solid #6c63ff'}">
-        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px">
-          <div>${head}</div><div style="color:#888;font-size:12px">${esc(when)}</div>
-        </div>
-        <pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;margin:8px 0 0">${esc(it.text)}</pre>
-        ${replies}
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
-          ${isMsg ? `<input type="text" id="ir-${esc(it.id)}" placeholder="Reply type kara..." style="flex:1;min-width:180px" onkeydown="if(event.key==='Enter')inboxReply('${esc(it.id)}')"/>
-          <button class="btn btn-primary btn-sm" onclick="inboxReply('${esc(it.id)}')">↩️ Reply</button>` : ''}
-          ${it.read ? '' : `<button class="btn btn-sm" onclick="inboxRead('${esc(it.id)}')">✔ Read</button>`}
-          <button class="btn btn-danger btn-sm" onclick="inboxDel('${esc(it.id)}')">🗑</button>
-        </div>
-      </div>`;
-    }).join('');
-  } catch (e) { box.innerHTML = `<div class="card" style="padding:18px;color:#c62828">${esc(e.message)}</div>`; }
-}
-async function inboxReply(id) {
-  const el = document.getElementById('ir-' + id);
-  const text = (el && el.value || '').trim();
-  if (!text) { toast('Reply text dya', 'error'); return; }
-  try { await cmdApi('/inbox/' + id + '/reply', { method: 'POST', body: JSON.stringify({ text }) }); toast('Reply pathavla ✅'); loadInbox(); } catch (e) { toast(e.message, 'error'); }
-}
-async function inboxRead(id) { try { await cmdApi('/inbox/' + id + '/read', { method: 'POST' }); loadInbox(); } catch (e) { toast(e.message, 'error'); } }
-async function inboxDel(id) { if (!confirm('Delete?')) return; try { await cmdApi('/inbox/' + id, { method: 'DELETE' }); loadInbox(); } catch (e) { toast(e.message, 'error'); } }
-async function inboxMarkAll() { try { await cmdApi('/inbox/read-all' + (inboxTab ? '?kind=' + inboxTab : ''), { method: 'POST' }); loadInbox(); } catch (e) { toast(e.message, 'error'); } }
-setTimeout(refreshInboxBadge, 2500);
-setInterval(() => { const pg = document.getElementById('page-inbox'); if (pg && pg.classList.contains('active')) loadInbox(); else refreshInboxBadge(); }, 30000);
-
-// ═══════════ Running jobs live progress (in-memory, Telegram-safe) ═══════════
-let jobsTimer = null;
-async function loadJobs() {
-  try {
-    const list = await cmdApi('/cmd/jobs') || [];
-    const banner = document.getElementById('jobs-banner'), body = document.getElementById('jobs-body');
-    if (!banner || !body) return;
-    if (!list.length) { banner.style.display = 'none'; return; }
-    banner.style.display = 'block';
-    body.innerHTML = list.map(j => `<div style="background:#fff;border:1px solid #e0e7ff;border-radius:8px;padding:10px 12px">
-      <div style="font-weight:700;font-size:13px;color:${j.running ? '#4f46e5' : '#888'}">${j.running ? '⏳' : '✅ Done'} ${esc(j.title)} <span style="font-weight:400;font-size:11px;color:#888">${esc(new Date(j.started_at).toLocaleTimeString())}</span></div>
-      <pre style="white-space:pre-wrap;font-size:12px;color:#333;font-family:inherit;margin:4px 0 0">${esc(j.text)}</pre></div>`).join('');
-  } catch { }
-}
-function startJobsPoll() {
-  stopJobsPoll(); loadJobs();
-  // ekda ek request purtech (overlap nahi) — fakt server memory vachto
-  jobsTimer = setInterval(() => { const pg = document.getElementById('page-botcontrols'); if (pg && pg.classList.contains('active') && !document.hidden) loadJobs(); }, 4000);
-}
-function stopJobsPoll() { if (jobsTimer) { clearInterval(jobsTimer); jobsTimer = null; } }
-
 // ── Generic dropdown pickers ──────────────────────────────────────────────────
 // Existing <input id="X"> chya mage <select id="X__pick"> add karto. Select kelyavar
 // value input madhe jate (mhanje juna code tasach chalto); "✏️ Manual" nivadla tar input disto.
@@ -3700,11 +3656,10 @@ async function bcCopyChannel() {
   const end_msg = parseInt(document.getElementById('bc-cc-end').value || '0', 10) || start_msg;
   if (!source_chat_id || !dest_chat_id) { toast('Source aani Destination chat select kara', 'error'); return; }
   if (!confirm(`Msg ${start_msg} → ${end_msg} copy karayche? (${source_chat_id} → ${dest_chat_id})`)) return;
-  if (window._bcBusy) return; window._bcBusy = true; setTimeout(() => { window._bcBusy = false; }, 4000); // double-click guard
   try {
     const r = await cmdApi('/cmd/copychannel', { method: 'POST', body: JSON.stringify({ source_chat_id, dest_chat_id, start_msg, end_msg }) });
     toast(r.message || 'CopyChannel started');
-    loadBotControls(); loadJobs();
+    loadBotControls();
   } catch (e) { toast(e.message, 'error'); }
 }
 async function bcPreDownload() {
@@ -3712,11 +3667,10 @@ async function bcPreDownload() {
   const course_id = document.getElementById('bc-pd-course').value;
   if (!user_id || !course_id) { toast('User aani Course select kara', 'error'); return; }
   if (!confirm('Ya user sathi purna course pre-download suru karayche?')) return;
-  if (window._bcBusy) return; window._bcBusy = true; setTimeout(() => { window._bcBusy = false; }, 4000); // double-click guard
   try {
     const r = await cmdApi('/cmd/predownload', { method: 'POST', body: JSON.stringify({ user_id, course_id }) });
     toast(r.message || 'Pre-download started');
-    loadBotControls(); loadJobs();
+    loadBotControls();
   } catch (e) { toast(e.message, 'error'); }
 }
 async function bcSetDLimit() {
@@ -3743,11 +3697,7 @@ function startASAutoRefresh() {
   stopASAutoRefresh();
   asAutoRefreshTimer = setInterval(() => {
     const pg = document.getElementById('page-autosync');
-    if (document.hidden || window._asPollBusy) return; // tab hidden / maagchi request ajun chalu — overlap nahi
-    if (pg && pg.classList.contains('active')) {
-      window._asPollBusy = true;
-      Promise.resolve(loadAutoSync(true)).finally(() => { window._asPollBusy = false; });
-    }
+    if (pg && pg.classList.contains('active')) loadAutoSync(true);
   }, 4000);
 }
 function stopASAutoRefresh() {
@@ -3851,17 +3801,13 @@ function asWizardHook() {
   asLoadDialogs();
 }
 
-let asDlgSeq = 0;
 async function asLoadDialogs(force) {
-  const my = ++asDlgSeq; // jast navin request aali tar junya response ne overwrite karu naye
-  const sess = asSessionKey();
   const info = document.getElementById('as-dlg-info');
   if (info) info.textContent = '⏳ Account che channels/groups load hot aahet...';
-  let list = [], err = null;
-  try { list = await cmdApi('/cmd/dialogs?session=' + encodeURIComponent(sess) + (force ? '&refresh=1' : '')) || []; } catch (e) { err = e; }
-  if (my !== asDlgSeq) return;
-  asDialogs = list;
-  if (info) info.innerHTML = err ? '❌ ' + esc(err.message) : `✅ <b>${list.length}</b> channels/groups sapadle (account: <code>${esc(sess)}</code>)`;
+  try {
+    asDialogs = await cmdApi('/cmd/dialogs?session=' + encodeURIComponent(asSessionKey()) + (force ? '&refresh=1' : '')) || [];
+    if (info) info.innerHTML = `✅ <b>${asDialogs.length}</b> channels/groups sapadle (account: <code>${esc(asSessionKey())}</code>)`;
+  } catch (e) { asDialogs = []; if (info) info.innerHTML = '❌ ' + esc(e.message); }
   asFillDialogPickers();
   asUpdateChatInfo();
 }
@@ -3913,7 +3859,7 @@ async function asCreateChat() {
   if (!body.title) { toast('Title dya', 'error'); return; }
   btn.disabled = true; btn.textContent = '⏳ Creating...';
   try {
-    const r = await cmdApi('/cmd/newchat', { method: 'POST', body: JSON.stringify(body) });
+    const r = await cmdApi('/cmd/newchat-wizard', { method: 'POST', body: JSON.stringify(body) });
     toast('Chat tayar zala ✅');
     await asLoadDialogs(true);
     document.getElementById('as-dest').value = r.chat.id;

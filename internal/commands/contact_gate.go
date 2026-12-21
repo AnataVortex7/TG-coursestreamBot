@@ -289,8 +289,8 @@ func contactGateMessage(ctx *ext.Context, u *ext.Update) error {
 	if MainBotClient != nil && chatID == MainBotClient.Self.ID {
 		return dispatcher.ContinueGroups
 	}
-	// Admin (AllowedUsers मध्ये स्पष्ट असलेले) — gate नाही
-	if utils.Contains(config.Admins(), chatID) {
+	// Unlocked admin — gate नाही. Locked admin normal user सारखाच.
+	if db.IsAdminActive(chatID) {
 		return dispatcher.ContinueGroups
 	}
 
@@ -361,38 +361,102 @@ func contactGateMessage(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.ContinueGroups
 	}
 
+	// Registration nasla tari user cha message admin / Inbox la pohochto.
+	// (commands, menu buttons, Skip he "message" nahit.)
+	ack := ""
+	if (txt != "" || msg.Media != nil) && !strings.HasPrefix(txt, "/") && !isMenuButtonText(txt) && txt != gateSkipLabel {
+		if _, _, isNumber := gateParseTypedMobile(txt); !isNumber || !gateIsAccepted(chatID) {
+			relayToAdmins(ctx, u)
+			ack = relayAckText + "\n\n"
+		}
+	}
+
 	// 4) Accept zalyavar user ne number share na karta kahi lihile => same popup nahi, fakt share-button reminder.
 	if gateIsAccepted(chatID) {
+		if mobile, digits, ok := gateParseTypedMobile(txt); ok {
+			return gateHandleTypedMobile(ctx, u, chatID, mobile, digits)
+		}
 		if gatePopupAllowed(chatID) {
-			extra := ""
-			if gateLooksLikeMobile(txt) {
-				extra = "\n\n🔒 Number type kelela chalat nahi — verification sathi khalcha button vapra."
-			}
 			_, _ = ctx.Reply(u,
-				ext.ReplyTextString("📱 Registration purna karnyasathi khalcha '📱 Share my number' button daba."+extra),
+				ext.ReplyTextString(ack+"📱 Registration purna karnyasathi '📱 Share my number' button daba, kiva 10 अंकी mobile number type kara."),
 				&ext.ReplyOpts{Markup: gateShareKeyboard()})
 		}
 		return dispatcher.EndGroups
 	}
 
 	// 5) Popup
-	gateSendPopup(ctx, u, chatID)
+	gateSendPopup(ctx, u, chatID, ack)
 	return dispatcher.EndGroups
 }
 
-// gateLooksLikeMobile — user ne number type kela (7-15 digits).
-func gateLooksLikeMobile(s string) bool {
-	n := 0
+// gateParseTypedMobile — type kelela number. ok=false mhanje message number-sarkha nahi.
+// +91 / 91 / 0 prefix kadhla jato; digits = prefix kadhlyanantar ankanchi sankhya.
+func gateParseTypedMobile(s string) (mobile string, digits int, ok bool) {
+	s = strings.TrimSpace(s)
+	plus91 := strings.HasPrefix(s, "+91")
+	if plus91 {
+		s = s[3:]
+	}
+	var b strings.Builder
 	for _, r := range s {
 		switch {
 		case r >= '0' && r <= '9':
-			n++
-		case r == '+' || r == ' ' || r == '-':
+			b.WriteRune(r)
+		case strings.ContainsRune("+ -()", r):
 		default:
-			return false
+			return "", 0, false
 		}
 	}
-	return n >= 7 && n <= 15
+	d := b.String()
+	if d == "" {
+		return "", 0, false
+	}
+	if !plus91 {
+		if len(d) == 12 && strings.HasPrefix(d, "91") {
+			d = d[2:]
+		} else if len(d) == 11 && d[0] == '0' {
+			d = d[1:]
+		}
+	}
+	return d, len(d), true
+}
+
+// gateHandleTypedMobile — type kelela number VERIFIED nahi. Mhanun aadhichya
+// account la kadhihi auto-link nahi (nahitar dusryacha number takun tyache courses milatil);
+// fakt navin number var navin account.
+func gateHandleTypedMobile(ctx *ext.Context, u *ext.Update, chatID int64, mobile string, digits int) error {
+	say := func(t string, markup tg.ReplyMarkupClass) {
+		_, _ = ctx.Reply(u, ext.ReplyTextString(t), &ext.ReplyOpts{Markup: markup})
+	}
+	if digits != 10 {
+		say(fmt.Sprintf("❌ Mobile number 10 अंकी हवा, तुम्ही %d अंक टाकले. कृपया पूर्ण number पुन्हा पाठवा.", digits), gateShareKeyboard())
+		return dispatcher.EndGroups
+	}
+	existing, err := db.GetUserByMobileVariants(gateMobileVariants(mobile))
+	if err != nil {
+		say("❌ Server error, थोड्या वेळाने पुन्हा प्रयत्न करा.", gateShareKeyboard())
+		return dispatcher.EndGroups
+	}
+	if existing != nil {
+		say("ℹ️ हा number आधीच registered आहे. तो तुमचाच आहे हे verify करण्यासाठी खालचं '📱 Share my number' बटण दाबा.", gateShareKeyboard())
+		return dispatcher.EndGroups
+	}
+	if !db.GetSettingBool(db.SettingRegistrationOpen, true) {
+		say("🚫 सध्या नवीन registrations बंद आहेत. काही वेळाने पुन्हा प्रयत्न करा.", &tg.ReplyKeyboardHide{})
+		return dispatcher.EndGroups
+	}
+	tu := u.EffectiveUser()
+	name := strings.TrimSpace(tu.FirstName + " " + tu.LastName)
+	if name == "" {
+		name = "Telegram User"
+	}
+	gateSetAccepted(chatID, false)
+	finishSelfRegister(ctx, u, chatID, &selfRegState{FullName: name, Mobile: mobile, Typed: true})
+	if linked, _ := gateIsLinked(chatID); linked {
+		db.MarkContactRegistered(chatID)
+		say("👇 Menu", mainReplyKeyboardForUser(chatID))
+	}
+	return dispatcher.EndGroups
 }
 
 // gateDescribeMsg — user cha pahila message (text kiva media prakar) admin sathi.
@@ -481,7 +545,7 @@ const gatePopupText = "🔐 Verification आवश्यक\n\n" +
 	"Spam आणि misuse टाळण्यासाठी हा bot वापरायला तुमचा Telegram account तुमच्या mobile number शी जोडावा लागतो.\n\n" +
 	"आम्ही घेऊ:\n" +
 	"• Telegram नाव आणि ID\n" +
-	"• Mobile number (Telegram चा contact share button वापरून)\n\n" +
+	"• Mobile number (contact share button ने, किंवा 10 अंकी number type करून)\n\n" +
 	"हे वापरायला तुम्ही Accept करता का?"
 
 func gatePopupMarkup() *tg.ReplyInlineMarkup {
@@ -491,11 +555,11 @@ func gatePopupMarkup() *tg.ReplyInlineMarkup {
 	}}}}
 }
 
-func gateSendPopup(ctx *ext.Context, u *ext.Update, chatID int64) {
+func gateSendPopup(ctx *ext.Context, u *ext.Update, chatID int64, prefix string) {
 	if !gatePopupAllowed(chatID) {
 		return // flood control — spam केला तरी popup ची रांग लागत नाही
 	}
-	_, _ = ctx.Reply(u, ext.ReplyTextString(gatePopupText), &ext.ReplyOpts{Markup: gatePopupMarkup()})
+	_, _ = ctx.Reply(u, ext.ReplyTextString(prefix+gatePopupText), &ext.ReplyOpts{Markup: gatePopupMarkup()})
 }
 
 // gateAbortOldRegister — जुन्या /register manual-form ची अर्धवट state असेल तर पुसतो
@@ -515,7 +579,7 @@ func gateBlockCallback(ctx *ext.Context, u *ext.Update) bool {
 		return false
 	}
 	chatID := user.GetID()
-	if utils.Contains(config.Admins(), chatID) {
+	if db.IsAdminActive(chatID) {
 		return false
 	}
 	if MainBotClient != nil && chatID == MainBotClient.Self.ID {
@@ -588,9 +652,9 @@ func contactGateCallback(ctx *ext.Context, u *ext.Update) error {
 			return dispatcher.EndGroups
 		}
 		gateSetAccepted(chatID, true)
-		editCatalogMessage(ctx, u, "✅ Accept केलं. आता खालचं '📱 Share my number' बटण दाबा.", nil)
+		editCatalogMessage(ctx, u, "✅ Accept केलं. आता '📱 Share my number' बटण दाबा किंवा mobile number type करा.", nil)
 		_, _ = ctx.SendMessage(chatID, &tg.MessagesSendMessageRequest{
-			Message:     "👇 फक्त तुमचा स्वतःचा number share करा:",
+			Message:     "👇 तुमचा स्वतःचा number share करा, किंवा 10 अंकी mobile number type करा:",
 			ReplyMarkup: gateShareKeyboard(),
 		})
 

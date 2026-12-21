@@ -38,7 +38,6 @@ type webDlgEntry struct {
 }
 
 var webDlgCache sync.Map // sessionKey -> *webDlgEntry
-var webDlgLocks sync.Map // sessionKey -> *sync.Mutex (ek veli ek account sathi ekach heavy dialogs load)
 
 // asListDialogsAll — asListDialogs sarkhach pan pagination ne (max paryant) — jast channels/groups asleli accounts sathi.
 func asListDialogsAll(ctx context.Context, c *gotgproto.Client, max int) ([]*asChat, error) {
@@ -136,15 +135,11 @@ func WebListDialogs(sessionKey string, force bool) ([]WebDialog, error) {
 	if sessionKey == "" {
 		sessionKey = "main"
 	}
-	lk, _ := webDlgLocks.LoadOrStore(sessionKey, &sync.Mutex{})
-	mu := lk.(*sync.Mutex)
-	started := time.Now()
-	mu.Lock()
-	defer mu.Unlock()
-	if v, ok := webDlgCache.Load(sessionKey); ok {
-		// cache fresh (kiva dusrya request ne nukatach load kela) — Telegram la parat call nahi
-		if e := v.(*webDlgEntry); (!force && time.Since(e.at) < 60*time.Second) || e.at.After(started) {
-			return e.list, nil
+	if !force {
+		if v, ok := webDlgCache.Load(sessionKey); ok {
+			if e := v.(*webDlgEntry); time.Since(e.at) < 60*time.Second {
+				return e.list, nil
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -195,9 +190,7 @@ func WebCreateChat(sessionKey, title, kind string, forum, protect, hide, addBot 
 	if forum && isGroup {
 		cl, e := asClientForKey(ctx, sessionKey)
 		if e == nil {
-			_, e = utils.ExecuteWithFloodWait(ctx, func() (tg.UpdatesClass, error) {
-				return cl.API().ChannelsToggleForum(ctx, &tg.ChannelsToggleForumRequest{Channel: chat.Input, Enabled: true})
-			})
+			_, e = cl.API().ChannelsToggleForum(ctx, &tg.ChannelsToggleForumRequest{Channel: chat.Input, Enabled: true})
 		}
 		if e != nil {
 			summary += "\n⚠️ Topics (Forum) ON zale nahit: " + e.Error()
@@ -236,9 +229,7 @@ func WebEnableForum(sessionKey string, chatID int64) error {
 	if chat.Forum {
 		return nil
 	}
-	if _, err = utils.ExecuteWithFloodWait(ctx, func() (tg.UpdatesClass, error) {
-		return cl.API().ChannelsToggleForum(ctx, &tg.ChannelsToggleForumRequest{Channel: chat.Input, Enabled: true})
-	}); err != nil {
+	if _, err = cl.API().ChannelsToggleForum(ctx, &tg.ChannelsToggleForumRequest{Channel: chat.Input, Enabled: true}); err != nil {
 		return errors.New("Topics ON zale nahit (account admin ahe ka?): " + err.Error())
 	}
 	webDlgCache.Delete(sessionKey)

@@ -106,7 +106,7 @@ func asBtn(text, data string) tg.KeyboardButtonClass {
 }
 
 func asSendTo(chatID int64, text string, markup tg.ReplyMarkupClass) {
-	if MainBotClient == nil || chatID == 0 {
+	if MainBotClient == nil || chatID == 0 || db.IsLockedAdmin(chatID) {
 		return
 	}
 	gctx := MainBotClient.CreateContext()
@@ -130,14 +130,14 @@ func asNotifyLoginNeeded(t *db.AutoSyncTask, reason string) {
 			asSendTo(id, text, &tg.ReplyInlineMarkup{Rows: []tg.KeyboardButtonRow{loginRow}})
 		}
 		adm := fmt.Sprintf("🔴 AutoSync “%s” — user %s cha Userbot session expire/logout.\nTyala 🔑 Login karayla sanga, kiva khali account list madhun session delete kara.", t.Name, strings.TrimPrefix(t.SessionKey, "user_"))
-		for _, a := range config.Admins() {
+		for _, a := range db.AdminNotifyTargets(adm) {
 			asSendTo(a, adm, &tg.ReplyInlineMarkup{Rows: []tg.KeyboardButtonRow{
 				{Buttons: []tg.KeyboardButtonClass{asBtn("👥 Userbot Accounts", "wc:userbot_select_user")}},
 			}})
 		}
 		return
 	}
-	for _, a := range config.Admins() {
+	for _, a := range db.AdminNotifyTargets(text) {
 		asSendTo(a, text, &tg.ReplyInlineMarkup{Rows: []tg.KeyboardButtonRow{
 			loginRow,
 			{Buttons: []tg.KeyboardButtonClass{asBtn("👥 Userbot Accounts", "wc:userbot_select_user")}},

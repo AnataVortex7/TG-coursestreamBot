@@ -1,10 +1,17 @@
+// internal/db/db_admin_inbox.go
+//
+// Admin Inbox — user messages ani admin notifications chi nond. Admin locked
+// astana chat madhe kahi jaat nahi; sagle ithe rahte (Phase 3: web panel).
 package db
 
-// admin_inbox — students che messages ani bot updates (notifications) jase ghadtat tase save hotat,
-// admin Telegram var active asla kiva nasla tari Web Admin Panel madhe disatat ani tithun reply deta yeto.
 import (
+	"log"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"EverythingSuckz/fsb/config"
+	"EverythingSuckz/fsb/internal/utils"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -12,114 +19,167 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-func colAdminInbox() *mongo.Collection { return Database.Collection("admin_inbox") }
+const (
+	InboxMessage      = "message"
+	InboxNotification = "notification"
+	InboxProgress     = "progress"
+	InboxReply        = "reply"
+)
 
-type InboxReply struct {
-	Text string    `bson:"text" json:"text"`
-	At   time.Time `bson:"at"   json:"at"`
+type AdminInboxItem struct {
+	ID        primitive.ObjectID `bson:"_id"`
+	Type      string             `bson:"type"`
+	TGID      int64              `bson:"tg_id,omitempty"`
+	Name      string             `bson:"name,omitempty"`
+	Username  string             `bson:"username,omitempty"`
+	MsgID     int                `bson:"msg_id,omitempty"` // user chat madhla message ID (file parat kadhayla)
+	Text      string             `bson:"text"`
+	Media     string             `bson:"media,omitempty"`
+	Read      bool               `bson:"read"`
+	CreatedAt time.Time          `bson:"created_at"`
+	UpdatedAt time.Time          `bson:"updated_at"`
+	Key       int                `bson:"key,omitempty"` // progress: chat message ID
 }
 
-type InboxItem struct {
-	ID        primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	Kind      string             `bson:"kind"          json:"kind"` // message | notification
-	TGID      int64              `bson:"tg_id"         json:"tg_id"`
-	Name      string             `bson:"name"          json:"name"`
-	Username  string             `bson:"username"      json:"username"`
-	Text      string             `bson:"text"          json:"text"`
-	Read      bool               `bson:"read"          json:"read"`
-	Replies   []InboxReply       `bson:"replies"       json:"replies"`
-	CreatedAt time.Time          `bson:"created_at"    json:"created_at"`
+var inboxIndexOnce sync.Once
+
+func ensureInboxIndexes() {
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, err := Database.Collection("admin_inbox").Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "updated_at", Value: -1}}},
+		{Keys: bson.D{{Key: "type", Value: 1}, {Key: "tg_id", Value: 1}, {Key: "key", Value: 1}}},
+		{Keys: bson.D{{Key: "read", Value: 1}}},
+	})
+	if err != nil {
+		log.Printf("[AdminInbox] index create failed: %v", err)
+	}
 }
 
-var inboxIdxOnce sync.Once
-
-func InboxAdd(kind, name, username string, tgID int64, text string) {
+// SaveAdminInbox — best-effort; error fakt log hoto.
+func SaveAdminInbox(it AdminInboxItem) {
 	if Database == nil {
 		return
 	}
-	inboxIdxOnce.Do(func() { // 30 diwsanni junye items apoaap delete (inbox motha hou naye)
-		ictx, icancel := Ctx()
-		defer icancel()
-		_, _ = colAdminInbox().Indexes().CreateOne(ictx, mongo.IndexModel{
-			Keys:    bson.D{{Key: "created_at", Value: 1}},
-			Options: options.Index().SetExpireAfterSeconds(30 * 24 * 3600),
-		})
-	})
+	inboxIndexOnce.Do(ensureInboxIndexes)
+	it.ID = primitive.NewObjectID()
+	it.CreatedAt = time.Now()
+	it.UpdatedAt = it.CreatedAt
 	ctx, cancel := Ctx()
 	defer cancel()
-	_, _ = colAdminInbox().InsertOne(ctx, InboxItem{
-		Kind: kind, TGID: tgID, Name: name, Username: username, Text: text,
-		Replies: []InboxReply{}, CreatedAt: time.Now(),
-	})
+	if _, err := Database.Collection("admin_inbox").InsertOne(ctx, it); err != nil {
+		log.Printf("[AdminInbox] save failed: %v", err)
+	}
 }
 
-func InboxList(kind string, limit int64) ([]InboxItem, error) {
+// IsLockedAdmin — ALLOWED_USERS madhla pan sadhya locked.
+func IsLockedAdmin(id int64) bool {
+	return utils.Contains(config.ValueOf.AllowedUsers, id) && !IsAdminActive(id)
+}
+
+// ActiveAdminIDs — jyanchya chat madhe admin messages jaau shaktat.
+func ActiveAdminIDs() []int64 {
+	var out []int64
+	for _, id := range config.ValueOf.AllowedUsers {
+		if IsAdminActive(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// AdminNotifyTargets — notification Inbox madhe save karto ani active admins deto.
+func AdminNotifyTargets(text string) []int64 {
+	SaveAdminInbox(AdminInboxItem{Type: InboxNotification, Text: text})
+	return ActiveAdminIDs()
+}
+
+// IsConfigAdmin — ALLOWED_USERS madhla (locked kiva unlocked).
+func IsConfigAdmin(id int64) bool {
+	return utils.Contains(config.ValueOf.AllowedUsers, id)
+}
+
+var virtualSeq atomic.Int64
+
+// NewVirtualMsgID — locked astana Telegram var na pathavlelya message cha (negative) ID.
+func NewVirtualMsgID() int {
+	virtualSeq.CompareAndSwap(0, time.Now().UnixMilli())
+	return int(-virtualSeq.Add(1))
+}
+
+// SaveProgress — ek progress message = Inbox madhli ek entry; edit zala ki tich update.
+func SaveProgress(adminID int64, msgID int, text string) {
+	if Database == nil || msgID == 0 || !IsConfigAdmin(adminID) {
+		return
+	}
+	ctx, cancel := Ctx()
+	defer cancel()
+	now := time.Now()
+	_, err := Database.Collection("admin_inbox").UpdateOne(ctx,
+		bson.M{"type": InboxProgress, "tg_id": adminID, "key": msgID},
+		bson.M{"$set": bson.M{"text": text, "updated_at": now},
+			"$setOnInsert": bson.M{"created_at": now, "read": true}},
+		options.Update().SetUpsert(true))
+	if err != nil {
+		log.Printf("[AdminInbox] progress save failed: %v", err)
+	}
+}
+
+// DeleteProgress — bot ne progress message delete (rotate) kela ki Inbox madhun pan.
+func DeleteProgress(adminID int64, msgID int) {
+	if Database == nil || !IsConfigAdmin(adminID) {
+		return
+	}
+	ctx, cancel := Ctx()
+	defer cancel()
+	_, _ = Database.Collection("admin_inbox").DeleteOne(ctx, bson.M{"type": InboxProgress, "tg_id": adminID, "key": msgID})
+}
+
+// ListAdminInbox — kind "" mhanje sagle. Navin aadhi.
+func ListAdminInbox(kind string, limit int64) ([]AdminInboxItem, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
 	f := bson.M{}
 	if kind != "" {
-		f["kind"] = kind
+		f["type"] = kind
 	}
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	cur, err := colAdminInbox().Find(ctx, f, options.Find().SetSort(bson.M{"created_at": -1}).SetLimit(limit))
+	cur, err := Database.Collection("admin_inbox").Find(ctx, f,
+		options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(limit))
 	if err != nil {
 		return nil, err
 	}
-	defer cur.Close(ctx)
-	out := []InboxItem{}
-	if err := cur.All(ctx, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	out := []AdminInboxItem{}
+	err = cur.All(ctx, &out)
+	return out, err
 }
 
-func InboxUnread() (msgs, notes int64) {
+func GetAdminInboxItem(id primitive.ObjectID) (*AdminInboxItem, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
-	msgs, _ = colAdminInbox().CountDocuments(ctx, bson.M{"kind": "message", "read": false})
-	notes, _ = colAdminInbox().CountDocuments(ctx, bson.M{"kind": "notification", "read": false})
-	return
-}
-
-func InboxGet(id primitive.ObjectID) (*InboxItem, error) {
-	ctx, cancel := Ctx()
-	defer cancel()
-	var it InboxItem
-	if err := colAdminInbox().FindOne(ctx, bson.M{"_id": id}).Decode(&it); err != nil {
+	var it AdminInboxItem
+	if err := Database.Collection("admin_inbox").FindOne(ctx, bson.M{"_id": id}).Decode(&it); err != nil {
 		return nil, err
 	}
 	return &it, nil
 }
 
-func InboxMarkRead(id primitive.ObjectID) {
+func CountUnreadAdminInbox() int64 {
 	ctx, cancel := Ctx()
 	defer cancel()
-	_, _ = colAdminInbox().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{"read": true}})
+	n, _ := Database.Collection("admin_inbox").CountDocuments(ctx, bson.M{"read": false})
+	return n
 }
 
-func InboxMarkAllRead(kind string) {
+func MarkAdminInboxRead() error {
 	ctx, cancel := Ctx()
 	defer cancel()
-	f := bson.M{"read": false}
-	if kind != "" {
-		f["kind"] = kind
-	}
-	_, _ = colAdminInbox().UpdateMany(ctx, f, bson.M{"$set": bson.M{"read": true}})
+	_, err := Database.Collection("admin_inbox").UpdateMany(ctx, bson.M{"read": false}, bson.M{"$set": bson.M{"read": true}})
+	return err
 }
 
-func InboxAddReply(id primitive.ObjectID, text string) {
+func DeleteAdminInboxItem(id primitive.ObjectID) error {
 	ctx, cancel := Ctx()
 	defer cancel()
-	_, _ = colAdminInbox().UpdateOne(ctx, bson.M{"_id": id}, bson.M{
-		"$push": bson.M{"replies": InboxReply{Text: text, At: time.Now()}},
-		"$set":  bson.M{"read": true},
-	})
-}
-
-func InboxDelete(id primitive.ObjectID) {
-	ctx, cancel := Ctx()
-	defer cancel()
-	_, _ = colAdminInbox().DeleteOne(ctx, bson.M{"_id": id})
+	_, err := Database.Collection("admin_inbox").DeleteOne(ctx, bson.M{"_id": id})
+	return err
 }

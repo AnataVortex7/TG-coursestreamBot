@@ -438,7 +438,7 @@ var (
 )
 
 func GetUserbotClientForUser(userID int64) (*gotgproto.Client, error) {
-	isAdmin := utils.Contains(config.Admins(), userID)
+	isAdmin := db.IsAdminActive(userID)
 	if isAdmin {
 		if targetUser, ok := AdminImpersonateStore.Load(userID); ok {
 			userID = targetUser.(int64)
@@ -1300,7 +1300,7 @@ func cmdAdminStream(ctx *ext.Context, u *ext.Update) error {
 
 func cmdUserbotDL(ctx *ext.Context, u *ext.Update) error {
 	senderID := u.EffectiveUser().GetID()
-	isAdmin := utils.Contains(config.Admins(), senderID)
+	isAdmin := db.IsAdminActive(senderID)
 
 	if !isAdmin {
 		if !db.HasUserbotAccess(senderID) {
@@ -1673,8 +1673,6 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 		// [NEW] Cancel context — /stopuserbotdl ने cancel करता येतो
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
-		jid := jobStart("userbotdl", "UserbotDL")
-		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -1686,7 +1684,6 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 		var msgCreatedAt = time.Now()
 
 		editProgress := func(text string) {
-			jobSet(jid, text)
 			editMu.Lock()
 			if sentMsgID == 0 {
 				editMu.Unlock()
@@ -1722,9 +1719,6 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 			needsNewMsg := false
 			if editCount >= 10 || time.Since(msgCreatedAt) >= 2*time.Minute {
 				needsNewMsg = true
-			} else if _, waiting := wmqueue.InEditFloodWait(botToken); waiting {
-				needsNewMsg = true
-				wmqueue.ClearEditFloodWait(botToken)
 			}
 			
 			lastEdit = time.Now()
@@ -1747,6 +1741,9 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 
 				// Otherwise edit
 				success := wmqueue.EditTgMessage(botToken, adminChatID, msgID, text)
+				if _, waiting := wmqueue.InEditFloodWait(botToken); !success && waiting {
+					return // flood wait: pudhcha tick
+				}
 				if !success {
 					// Edit failed (possibly FloodWait), delete and send new
 					newID := wmqueue.SendTgMessage(botToken, adminChatID, text)
@@ -1857,9 +1854,6 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 			needsNewMsg := false
 			if summaryEditCount >= 10 || time.Since(summaryCreatedAt) >= 2*time.Minute {
 				needsNewMsg = true
-			} else if _, waiting := wmqueue.InEditFloodWait(botToken); waiting {
-				needsNewMsg = true
-				wmqueue.ClearEditFloodWait(botToken)
 			}
 			currentSummaryID := summaryMsgID
 			summaryEditMu.Unlock()
@@ -1878,6 +1872,9 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 			}
 
 			success := wmqueue.EditTgMessage(botToken, adminChatID, currentSummaryID, text)
+			if _, waiting := wmqueue.InEditFloodWait(botToken); !success && waiting {
+				return // flood wait: pudhcha tick
+			}
 			if !success {
 				newID := wmqueue.SendTgMessage(botToken, adminChatID, text)
 				if newID != 0 {
@@ -2473,9 +2470,6 @@ func WebPreDownload(userIDHex, courseIDHex string) error {
 		return errors.New("❌ Bot client चालू नाही.")
 	}
 	adminID := primaryAdminID()
-	if hasActiveProcessForUser(adminID) {
-		return errors.New("Ek download/copy job aadhich chalu ahe — Telegram limits sathi aadhi '⏹ Stop All DL' dya kiva sampaychi vat bagha")
-	}
 	return runPreDownload(MainBotClient.CreateContext(), adminID, adminID, identifier, courseID)
 }
 
@@ -2535,11 +2529,14 @@ func runPreDownload(ctx *ext.Context, senderID, adminChatID int64, identifier st
 	}
 	statusMsgID := int(wmqueue.SendTgMessage(os.Getenv("BOT_TOKEN"), adminChatID, startMsg))
 
+	inboxKey := statusMsgID
+	if inboxKey == 0 {
+		inboxKey = db.NewVirtualMsgID()
+	}
+
 	go func() {
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
-		jid := jobStart("predownload", "Pre-download — "+targetUser.FullName)
-		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -2629,7 +2626,10 @@ func runPreDownload(ctx *ext.Context, senderID, adminChatID int64, identifier st
 		}
 
 		editProgress := func(text string) {
-			jobSet(jid, text)
+			db.SaveProgress(adminChatID, inboxKey, text)
+			if db.IsLockedAdmin(adminChatID) {
+				return
+			}
 			if inFloodWindow() {
 				return // [NEW] Flood window संपेपर्यंत API ला अजिबात touch नाही
 			}
@@ -2884,11 +2884,14 @@ func runPreDownload(ctx *ext.Context, senderID, adminChatID int64, identifier st
 			"📊 *Pre-download Summary*\n👤 %s\n📚 %s\n\n✅ Done: %d | ⏭ Skip: %d | ❌ Err: %d%s",
 			targetUser.FullName, course.Title, done, skipped, failed, stoppedNote,
 		)
-		fCtx, fCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer fCancel()
-		_, _ = botClient.API().MessagesSendMessage(fCtx, &tg.MessagesSendMessageRequest{
-			Peer: adminPeer, Message: summary, RandomID: rand.Int63(),
-		})
+		db.SaveProgress(adminChatID, db.NewVirtualMsgID(), summary)
+		if !db.IsLockedAdmin(adminChatID) {
+			fCtx, fCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer fCancel()
+			_, _ = botClient.API().MessagesSendMessage(fCtx, &tg.MessagesSendMessageRequest{
+				Peer: adminPeer, Message: summary, RandomID: rand.Int63(),
+			})
+		}
 	}()
 
 	return nil
@@ -3010,8 +3013,6 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 	go func() {
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
-		jid := jobStart("copychannel", fmt.Sprintf("CopyChannel %d → %d", srcRaw, destRaw))
-		defer jobFinish(jid)
 		defer func() {
 			bgCancel()
 			removeActiveProcess(pID)
@@ -3023,7 +3024,6 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 		var msgCreatedAt = time.Now()
 
 		editProgress := func(text string) {
-			jobSet(jid, text)
 			editMu.Lock()
 			if sentMsgID == 0 {
 				editMu.Unlock()
@@ -3058,9 +3058,6 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 			needsNewMsg := false
 			if editCount >= 10 || time.Since(msgCreatedAt) >= 2*time.Minute {
 				needsNewMsg = true
-			} else if _, waiting := wmqueue.InEditFloodWait(botToken); waiting {
-				needsNewMsg = true
-				wmqueue.ClearEditFloodWait(botToken)
 			}
 			
 			lastEdit = time.Now()
@@ -3083,6 +3080,9 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 
 				// Otherwise edit
 				success := wmqueue.EditTgMessage(botToken, adminChatID, msgID, text)
+				if _, waiting := wmqueue.InEditFloodWait(botToken); !success && waiting {
+					return // flood wait: pudhcha tick
+				}
 				if !success {
 					// Edit failed (possibly FloodWait), delete and send new
 					newID := wmqueue.SendTgMessage(botToken, adminChatID, text)
@@ -3170,9 +3170,6 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 			needsNewMsg := false
 			if summaryEditCount >= 10 || time.Since(summaryCreatedAt) >= 2*time.Minute {
 				needsNewMsg = true
-			} else if _, waiting := wmqueue.InEditFloodWait(botToken); waiting {
-				needsNewMsg = true
-				wmqueue.ClearEditFloodWait(botToken)
 			}
 			currentSummaryID := summaryMsgID
 			summaryEditMu.Unlock()
@@ -3191,6 +3188,9 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 			}
 
 			success := wmqueue.EditTgMessage(botToken, adminChatID, currentSummaryID, text)
+			if _, waiting := wmqueue.InEditFloodWait(botToken); !success && waiting {
+				return // flood wait: pudhcha tick
+			}
 			if !success {
 				newID := wmqueue.SendTgMessage(botToken, adminChatID, text)
 				if newID != 0 {
@@ -3480,9 +3480,6 @@ func WebCopyChannel(srcChatID, destChatID int64, startMsg, endMsg int) error {
 		endMsg = startMsg
 	}
 	adminID := primaryAdminID()
-	if hasActiveProcessForUser(adminID) {
-		return errors.New("Ek download/copy job aadhich chalu ahe — Telegram limits sathi aadhi '⏹ Stop All DL' dya kiva sampaychi vat bagha")
-	}
 	return runCopyChannel(context.Background(), adminID, adminID,
 		strconv.FormatInt(srcChatID, 10), strconv.FormatInt(destChatID, 10), startMsg, endMsg)
 }

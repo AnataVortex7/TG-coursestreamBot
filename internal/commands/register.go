@@ -111,7 +111,6 @@ func cmdRegister(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 
-	adminIDs := config.Admins()
 	if len(config.ValueOf.AllowedUsers) == 0 {
 		reply(ctx, u, "❌ Admin configure केलेला नाही.")
 		return dispatcher.EndGroups
@@ -131,8 +130,7 @@ func cmdRegister(ctx *ext.Context, u *ext.Update) error {
 		settgCmd,
 	)
 
-	config.Inbox("notification", "", "", 0, adminMsg)
-	for _, adminID := range adminIDs {
+	for _, adminID := range db.AdminNotifyTargets(adminMsg) {
 		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerUser{UserID: adminID},
 			Message:  adminMsg,
@@ -181,6 +179,7 @@ type selfRegState struct {
 	FullName       string
 	Mobile         string
 	Email          string
+	Typed          bool // mobile type kela (verified nahi)
 	ResumeCourseID *primitive.ObjectID // "Buy → Gift Card" मधून आलं असेल तर — पूर्ण झाल्यावर तिथेच परत नेण्यासाठी
 	ExpiresAt      time.Time
 }
@@ -385,14 +384,12 @@ func sendLinkRequestToAdmin(ctx *ext.Context, u *ext.Update, chatID int64, ident
 		return
 	}
 
-	adminIDs := config.Admins()
 	settgCmd := fmt.Sprintf("/settg %s %d", identifier, chatID)
 	adminMsg := fmt.Sprintf(
 		"🔔 New Link Request (via Bot)\n\n👤 User: %s\n📛 Name: %s\n📱 TG ID: %d\n\nखाली copy करा आणि send करा:\n%s",
 		identifier, user.FullName, chatID, settgCmd,
 	)
-	config.Inbox("notification", "", "", 0, adminMsg)
-	for _, adminID := range adminIDs {
+	for _, adminID := range db.AdminNotifyTargets(adminMsg) {
 		_, _ = botClient.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     &tg.InputPeerUser{UserID: adminID},
 			Message:  adminMsg,
@@ -452,7 +449,7 @@ func finishSelfRegister(ctx *ext.Context, u *ext.Update, chatID int64, st *selfR
 		}
 		go auth.NotifyAdmins(fmt.Sprintf(
 			"🆕 New User Registered (via Bot)\n\nName: %s\nMobile: %s\nTelegram ID: %d%s",
-			st.FullName, orDash(st.Mobile), chatID, firstMsg,
+			st.FullName, orDash(st.Mobile)+typedTag(st.Typed), chatID, firstMsg,
 		))
 	}
 	if adminEmail := config.ValueOf.AdminEmail; adminEmail != "" {
@@ -478,6 +475,13 @@ func finishSelfRegister(ctx *ext.Context, u *ext.Update, chatID int64, st *selfR
 	if vErr == nil {
 		ctx.Reply(u, ext.ReplyTextString(text), &ext.ReplyOpts{Markup: markup})
 	}
+}
+
+func typedTag(typed bool) string {
+	if typed {
+		return " (typed - verified nahi)"
+	}
+	return ""
 }
 
 func firstNonEmpty(vals ...string) string {

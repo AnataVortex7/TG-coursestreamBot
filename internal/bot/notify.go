@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/config"
 	"bytes"
 	"context"
@@ -29,11 +30,11 @@ import (
 // nahi). Already commands chalवणारे admin sathi he nehmi kaam karel, kaaran
 // te aadhich bot la message pathavlele aahet.
 func NotifyAllowedUsers(text string) {
-	config.Inbox("notification", "", "", 0, text)
-	adminIDs := config.Admins()
+	adminIDs := db.AdminNotifyTargets(text)
 	botToken := config.ValueOf.BotToken
 	if len(adminIDs) == 0 {
-		return // koni active admin nahi (password mode) — notification skip, normal user la kahi disat nahi
+		log.Printf("[Notify] No active admin - saved to Admin Inbox only")
+		return
 	}
 	for _, id := range adminIDs {
 		adminID := id

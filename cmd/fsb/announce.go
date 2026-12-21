@@ -13,7 +13,6 @@ import (
 	"math/rand"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 
 	"github.com/celestix/gotgproto"
@@ -55,7 +54,7 @@ func announceDeployIfNewVersion(botClient *gotgproto.Client, log *zap.Logger) {
 	sentCount := 0
 
 	// ── Admins आधी ──────────────────────────────────────────────────────
-	for _, adminID := range config.ValueOf.AllowedUsers {
+	for _, adminID := range db.ActiveAdminIDs() {
 		if sendPlainAnnouncement(botClient, adminID, deployAnnouncementText) {
 			sentCount++
 		}

@@ -216,7 +216,7 @@ func applyRules(text string, rules []db.ReplaceRule) string {
 // Userbot user ने स्वतः add केलेले rules = फक्त त्याच्या स्वतःच्या DB doc मध्ये, फक्त त्याला लागू.
 
 func isReplaceAdmin(userID int64) bool {
-	return utils.Contains(config.Admins(), userID)
+	return utils.Contains(config.ValueOf.AllowedUsers, userID)
 }
 
 // replaceOwnerID — admin असेल तर global key (0), नाहीतर user चा स्वतःचा ID.

@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/db"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -449,16 +448,19 @@ func ciOnAccessGranted(userID, courseID primitive.ObjectID) {
 // ─── tracker ─────────────────────────────────────────────────────────────────
 
 func ciNotifyAdmins(ctx context.Context, inv *db.CourseInvite, text string) {
-	config.Inbox("notification", "", "", 0, text)
 	targets := map[int64]bool{}
 	if inv.CreatedBy > 0 {
 		targets[inv.CreatedBy] = true
 	} else {
-		for _, id := range config.Admins() {
+		for _, id := range db.ActiveAdminIDs() {
 			targets[id] = true
 		}
 	}
+	db.SaveAdminInbox(db.AdminInboxItem{Type: db.InboxNotification, Text: text})
 	for id := range targets {
+		if db.IsLockedAdmin(id) {
+			continue
+		}
 		_ = ciSendDM(ctx, id, text, nil)
 	}
 }

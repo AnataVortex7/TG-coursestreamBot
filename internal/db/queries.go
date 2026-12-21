@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"EverythingSuckz/fsb/config"
-	"EverythingSuckz/fsb/internal/utils"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -1797,7 +1795,7 @@ func SetUserbotAccess(telegramID int64, allowed bool) error {
 }
 
 func HasUserbotAccess(telegramID int64) bool {
-	if utils.Contains(config.Admins(), telegramID) {
+	if IsAdminActive(telegramID) {
 		return true
 	}
 	ctx, cancel := Ctx()

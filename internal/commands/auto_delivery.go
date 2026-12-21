@@ -681,8 +681,7 @@ func adUserLabel(userID primitive.ObjectID) string {
 }
 
 func adNotifyAdmins(gctx *ext.Context, text string) {
-	config.Inbox("notification", "", "", 0, text)
-	for _, id := range config.Admins() {
+	for _, id := range db.AdminNotifyTargets(text) {
 		if _, err := gctx.SendMessage(id, &tg.MessagesSendMessageRequest{Message: text}); err != nil {
 			continue
 		}
