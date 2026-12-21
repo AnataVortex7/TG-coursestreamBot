@@ -318,6 +318,7 @@ func cmdCreateAutoSync(c *gin.Context) {
 		Times          string         `json:"times"`
 		SessionKey     string         `json:"session_key"`
 		DestSessionKey string         `json:"dest_session_key"`
+		Mode           string         `json:"mode"`
 		TopicField     string         `json:"topic_field"`
 		TopicMaxWords  int            `json:"topic_max_words"`
 		MirrorTopics   bool           `json:"mirror_topics"`
@@ -327,7 +328,7 @@ func cmdCreateAutoSync(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	t, warn, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.DestSessionKey, req.TopicField, req.TopicMaxWords, req.MirrorTopics, req.TopicRules)
+	t, warn, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.DestSessionKey, req.Mode, req.TopicField, req.TopicMaxWords, req.MirrorTopics, req.TopicRules)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

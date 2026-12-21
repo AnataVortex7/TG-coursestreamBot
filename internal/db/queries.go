@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,18 +60,70 @@ func CreateUserFull(username, fullName, mobile, email, passwordHash string) (*Us
 
 // GetUserByMobileOrEmail looks up a user by mobile number or email address.
 // Used for login when user types their mobile/email instead of username.
+// NormalizeMobileCandidates — "+91 98765 43210", "919876543210", "09876543210", "9876543210"
+// sagle formats ekach user la match whave mhanun candidate variants tayar karto.
+func NormalizeMobileCandidates(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	add(trimmed)
+	var digits strings.Builder
+	for _, r := range trimmed {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+		}
+	}
+	d := digits.String()
+	if len(d) >= 10 {
+		add(d)
+		add("+" + d)
+		last10 := d[len(d)-10:]
+		add(last10)
+		add("0" + last10)
+		add("91" + last10)
+		add("+91" + last10)
+	}
+	return out
+}
+
 func GetUserByMobileOrEmail(identifier string) (*User, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
 
+	clean := strings.TrimSpace(identifier)
+	lower := strings.ToLower(clean)
+	if lower == "" {
+		return nil, nil
+	}
+
+	orClauses := bson.A{
+		bson.M{"mobile": clean},
+		bson.M{"email": lower},
+		bson.M{"username": lower},
+	}
+	if clean != lower {
+		orClauses = append(orClauses, bson.M{"email": clean}, bson.M{"username": clean})
+	}
+	if !strings.Contains(clean, "@") {
+		if cands := NormalizeMobileCandidates(clean); len(cands) > 1 {
+			orClauses = append(orClauses, bson.M{"mobile": bson.M{"$in": cands}})
+		}
+		if tgID, err := strconv.ParseInt(clean, 10, 64); err == nil && tgID > 0 {
+			orClauses = append(orClauses, bson.M{"tg_uid": tgID})
+		}
+	}
+
 	var user User
-	err := ColUsers.FindOne(ctx, bson.M{
-		"$or": bson.A{
-			bson.M{"mobile": identifier},
-			bson.M{"email": identifier},
-			bson.M{"username": identifier},
-		},
-	}).Decode(&user)
+	err := ColUsers.FindOne(ctx, bson.M{"$or": orClauses}).Decode(&user)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, nil

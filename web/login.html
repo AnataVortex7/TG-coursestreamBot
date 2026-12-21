@@ -269,17 +269,27 @@
     <!-- ── STEP 1 : identifier input ── -->
     <div id="step-email" class="step active">
       <div class="field">
-        <label for="otp-email">Mobile Number or Email</label>
+        <label for="otp-email">Mobile Number, Email or Telegram ID</label>
         <input id="otp-email" type="text" placeholder="9876543210 or you@example.com" autocomplete="username" autofocus />
       </div>
-      <button id="btn-send-otp" class="btn-primary" onclick="sendOTP()">Continue →</button>
+      <button id="btn-send-otp" class="btn-primary" onclick="sendOTP(false, 'telegram')">Send Telegram OTP →</button>
+      <button id="btn-send-email-otp" class="btn-primary" style="margin-top:0.55rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'email')">📧 Send OTP to Email instead</button>
+      <p style="font-size:0.75rem;color:var(--muted);margin-top:0.7rem;text-align:center;line-height:1.45;">
+        Telegram OTP येत नसेल तर bot मध्ये <code>/weblogin</code> पाठवा (1-click login) किंवा Email OTP / Password वापरा.
+      </p>
     </div>
 
-    <!-- ── STEP 1b : Telegram link needed ── -->
+    <!-- ── STEP 1b : Telegram Bot Start / Link needed (Deep Link + Auto-Login + Optional OTP) ── -->
     <div id="step-tglink" class="step">
-      <p style="font-size:0.85rem;color:var(--muted);margin-bottom:0.6rem;">तुमचा Telegram account अजून link नाहीये. खालचं बटण दाबून bot उघडा आणि <strong>Start</strong> दाबा — OTP लगेच तिथे येईल.</p>
-      <a id="btn-open-telegram" class="btn-primary" style="display:block;text-align:center;text-decoration:none;" href="#" target="_blank" rel="noopener">Open Telegram →</a>
-      <button id="btn-tglink-continue" class="btn-primary" style="margin-top:0.6rem;background:transparent;border:1px solid var(--accent);color:var(--accent);" onclick="sendOTP()">I've linked — Send OTP</button>
+      <p id="tglink-desc" style="font-size:0.85rem;color:var(--muted);margin-bottom:0.65rem;line-height:1.5;">तुमचा Telegram bot अजून Start केलेला नाहीये. खालचं बटण दाबून Telegram मध्ये <strong>Start</strong> दाबा — इथे आपोआप <strong>instant login</strong> होईल (OTP optional).</p>
+      <div id="tglink-poll-status" style="display:none;margin-bottom:0.65rem;padding:0.5rem 0.7rem;border-radius:8px;font-size:0.78rem;background:rgba(108,99,255,0.12);border:1px solid rgba(108,99,255,0.3);color:var(--text);text-align:center;">
+        <span class="spinner" style="border-color:rgba(108,99,255,0.3);border-top-color:var(--accent);"></span>
+        <span id="tglink-poll-text">Waiting for Telegram Start… (आपोआप login होईल)</span>
+      </div>
+      <a id="btn-open-telegram" class="btn-primary" style="display:block;text-align:center;text-decoration:none;" href="#" target="_blank" rel="noopener">🤖 Start Bot &amp; Auto-Login →</a>
+      <button id="btn-tglink-enter-otp" class="btn-primary" style="margin-top:0.55rem;background:transparent;border:1px solid var(--accent);color:var(--accent);" onclick="openOTPBoxAfterBotStart()">🔑 Enter Optional OTP Instead</button>
+      <button id="btn-tglink-continue" class="btn-primary" style="margin-top:0.5rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'telegram')">🔄 Retry Send OTP on Telegram</button>
+      <button class="btn-primary" style="margin-top:0.5rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'email')">📧 Send OTP to Email instead</button>
       <div style="margin-top:0.9rem;text-align:center;">
         <button class="btn-link" style="font-size:0.8rem;color:var(--muted);" onclick="goBackToEmail()">← Change mobile/email</button>
       </div>
@@ -287,8 +297,8 @@
 
     <!-- ── STEP 2 : OTP entry ── -->
     <div id="step-otp" class="step">
-      <p style="font-size:0.85rem;color:var(--muted);margin-bottom:0.3rem;">OTP sent on Telegram to <strong id="otp-email-display" style="color:var(--text);"></strong></p>
-      <p style="font-size:0.78rem;color:var(--muted);margin-bottom:0;">Enter the 4-digit code from your Telegram bot chat</p>
+      <p style="font-size:0.85rem;color:var(--muted);margin-bottom:0.3rem;">OTP sent on <strong id="otp-channel-label" style="color:var(--accent);">Telegram</strong> to <strong id="otp-email-display" style="color:var(--text);"></strong></p>
+      <p id="otp-channel-hint" style="font-size:0.78rem;color:var(--muted);margin-bottom:0;">Enter the 4-digit code from your Telegram bot chat (or send <code>/weblogin</code> in bot)</p>
 
       <div class="otp-boxes">
         <input class="otp-box" id="d0" type="text" inputmode="numeric" maxlength="1" pattern="[0-9]" autocomplete="one-time-code" />
@@ -301,10 +311,14 @@
 
       <div class="resend-row">
         <span id="resend-timer">Resend in <strong id="resend-countdown">60</strong>s</span>
-        <button id="btn-resend" class="btn-link" onclick="sendOTP(true)" disabled>Resend OTP</button>
+        <button id="btn-resend" class="btn-link" onclick="sendOTP(true, lastOtpChannel)" disabled>Resend OTP</button>
       </div>
 
-      <div style="margin-top:0.9rem;text-align:center;">
+      <div style="margin-top:0.65rem;text-align:center;">
+        <button id="btn-alt-email" class="btn-link" style="font-size:0.8rem;color:var(--accent);" onclick="sendOTP(true, 'email')">📧 Didn't get Telegram OTP? Send to Email</button>
+      </div>
+
+      <div style="margin-top:0.75rem;text-align:center;">
         <button class="btn-link" style="font-size:0.8rem;color:var(--muted);" onclick="goBackToEmail()">← Change mobile/email</button>
       </div>
     </div>
@@ -406,8 +420,12 @@
 const FP_RES = Math.min(screen.width, screen.height) + 'x' + Math.max(screen.width, screen.height);
 const FP_TZ  = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 
-let emailAddr      = '';
-let resendInterval = null;
+let emailAddr       = '';
+let lastOtpChannel  = 'telegram';
+let resendInterval  = null;
+let tgPollInterval  = null;
+let tgPollToken     = '';
+let tgPollInFlight  = false;
 
 // ─── Tab switcher ─────────────────────────────────────────────────────────────
 function switchTab(tab) {
@@ -422,6 +440,7 @@ function switchTab(tab) {
 let loginMethod = 'otp';
 
 function setLoginMethod(method) {
+  stopTGLoginPoll();
   loginMethod = method;
   document.getElementById('btn-method-otp').classList.toggle('active', method === 'otp');
   document.getElementById('btn-method-pwd').classList.toggle('active', method === 'password');
@@ -462,8 +481,10 @@ function clearAlert() {
 }
 
 // ─── OTP: Send ────────────────────────────────────────────────────────────────
-async function sendOTP(isResend = false) {
+async function sendOTP(isResend = false, channel = 'telegram') {
+  stopTGLoginPoll();
   clearAlert();
+  lastOtpChannel = channel || 'telegram';
   const emailInput = document.getElementById('otp-email');
   emailAddr = (emailInput && emailInput.value.trim()) ? emailInput.value.trim() : emailAddr;
 
@@ -473,30 +494,31 @@ async function sendOTP(isResend = false) {
   }
 
   const btn = document.getElementById('btn-send-otp');
+  const emBtn = document.getElementById('btn-send-email-otp');
   const tgBtn = document.getElementById('btn-tglink-continue');
-  const activeBtn = btn || tgBtn;
+  const activeBtn = channel === 'email' ? (emBtn || btn) : (btn || tgBtn);
   if (activeBtn) { activeBtn.disabled = true; activeBtn.innerHTML = '<span class="spinner"></span>Sending…'; }
 
   try {
     const fd = new FormData();
     fd.append('email', emailAddr);
+    fd.append('channel', lastOtpChannel);
     const res  = await fetch('/login/otp/send', { method: 'POST', body: fd });
     const data = await res.json();
 
     if (!res.ok) {
-      // 429 = rate-limited: a valid OTP was already sent.
       if (res.status === 429) {
         document.getElementById('otp-email-display').textContent = emailAddr;
         showStep('otp');
         clearOTPBoxes();
         document.getElementById('d0').focus();
         startResendTimer();
-        showAlert('warn', 'OTP was already sent. Enter it below. Resend available after some time.');
+        showAlert('warn', data.error || 'OTP was already sent. Enter it below.');
         resetSendBtn();
         return;
       }
       if (data.error && data.error.toLowerCase().includes('failed to send')) {
-        showAlert('warn', 'Telegram delivery unavailable right now. Please sign in with your password.');
+        showAlert('warn', data.error);
         showStep('password');
       } else {
         showAlert('error', data.error || 'Failed to send OTP.');
@@ -505,24 +527,49 @@ async function sendOTP(isResend = false) {
       return;
     }
 
-    // ── Telegram अजून link नाहीये → deep-link दाखवा ──────────────────────────
-    if (data.need_telegram_link && data.deep_link) {
+    // ── Navin Bot Start nahi kiva Telegram link nahi → deep-link "Start Bot & Get OTP" dakhva ──
+    if ((data.need_bot_start || data.need_telegram_link) && data.deep_link) {
       const openBtn = document.getElementById('btn-open-telegram');
-      if (openBtn) openBtn.href = data.deep_link;
+      const descEl  = document.getElementById('tglink-desc');
+      const enterBtn = document.getElementById('btn-tglink-enter-otp');
+      if (openBtn) {
+        openBtn.href = data.deep_link;
+        openBtn.textContent = data.need_bot_start ? '🤖 Start Bot & Auto-Login →' : '🤖 Open Telegram & Link →';
+      }
+      if (descEl) {
+        descEl.innerHTML = data.need_bot_start
+          ? 'तुम्ही या नवीन bot वर अजून <strong>Start</strong> केलेलं नाहीये. खालचं बटण दाबून Telegram मध्ये <strong>Start</strong> दाबा — हा पेज <strong>आपोआप login</strong> होईल (backup साठी OTP पण Telegram वर येईल).'
+          : 'तुमचा Telegram account अजून link नाहीये. खालचं बटण दाबून bot उघडा आणि <strong>Start</strong> दाबा (verification पूर्ण झाल्यावर login होईल).';
+      }
+      if (enterBtn) enterBtn.style.display = data.need_bot_start ? 'block' : 'none';
       showStep('tglink');
-      window.open(data.deep_link, '_blank');
+      if (data.poll_token && data.need_bot_start) {
+        startTGLoginPoll(data.poll_token);
+      }
       resetSendBtn();
       return;
     }
 
-    // ── OTP थेट Telegram वर पाठवला गेला ──────────────────────────────────────
+    // ── OTP sent (Telegram or Email) ─────────────────────────────────────────
+    const usedChannel = data.channel || lastOtpChannel;
+    lastOtpChannel = usedChannel;
     document.getElementById('otp-email-display').textContent = emailAddr;
+    const chLabel = document.getElementById('otp-channel-label');
+    const chHint = document.getElementById('otp-channel-hint');
+    const altEmailBtn = document.getElementById('btn-alt-email');
+    if (chLabel) chLabel.textContent = usedChannel === 'email' ? 'Email' : 'Telegram';
+    if (chHint) chHint.innerHTML = usedChannel === 'email'
+      ? 'Enter the 4-digit code sent to your registered Email (check Spam/Inbox)'
+      : 'Enter the 4-digit code from your Telegram bot chat (or send <code>/weblogin</code> in bot)';
+    if (altEmailBtn) altEmailBtn.style.display = usedChannel === 'email' ? 'none' : 'inline-block';
+
     showStep('otp');
     clearOTPBoxes();
     document.getElementById('d0').focus();
     startResendTimer();
 
-    if (isResend) showAlert('success', 'New OTP sent on Telegram.');
+    if (data.message && (isResend || usedChannel === 'email')) showAlert('success', data.message);
+    resetSendBtn();
 
   } catch (_) {
     showAlert('error', 'Network error. Please try again.');
@@ -530,10 +577,88 @@ async function sendOTP(isResend = false) {
   }
 }
 
+function startTGLoginPoll(token) {
+  stopTGLoginPoll();
+  if (!token) return;
+  tgPollToken = token;
+  const statusBox = document.getElementById('tglink-poll-status');
+  const statusTxt = document.getElementById('tglink-poll-text');
+  if (statusBox) statusBox.style.display = 'block';
+  if (statusTxt) statusTxt.textContent = 'Waiting for Telegram Start… (Start दाबताच आपोआप login होईल)';
+  tgPollInterval = setInterval(pollTGLoginOnce, 2000);
+}
+
+function stopTGLoginPoll() {
+  if (tgPollInterval) { clearInterval(tgPollInterval); tgPollInterval = null; }
+  tgPollToken = '';
+  tgPollInFlight = false;
+  const statusBox = document.getElementById('tglink-poll-status');
+  if (statusBox) statusBox.style.display = 'none';
+}
+
+async function pollTGLoginOnce() {
+  if (!tgPollToken || tgPollInFlight) return;
+  tgPollInFlight = true;
+  try {
+    const fd = new FormData();
+    fd.append('token', tgPollToken);
+    fd.append('fp_res', FP_RES);
+    fd.append('fp_tz', FP_TZ);
+    const res = await fetch('/login/tg/poll', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data.status === 'logged_in' && data.redirect) {
+      const statusTxt = document.getElementById('tglink-poll-text');
+      if (statusTxt) statusTxt.textContent = '✅ Verified! Logging you in…';
+      stopTGLoginPoll();
+      showAlert('success', '✅ Telegram Verified! Logging you in…');
+      window.location.href = data.redirect;
+      return;
+    }
+    if (data.redirect) {
+      stopTGLoginPoll();
+      window.location.href = data.redirect;
+      return;
+    }
+    if (data.status === 'expired') {
+      stopTGLoginPoll();
+      showAlert('warn', 'Auto-login session expired. Use the optional OTP sent on Telegram or retry.');
+    } else if (data.status === 'error' && data.error) {
+      stopTGLoginPoll();
+      showAlert('error', data.error);
+    }
+  } catch (_) {
+    // ignore transient network glitches while switching apps
+  } finally {
+    tgPollInFlight = false;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && tgPollToken) pollTGLoginOnce();
+});
+window.addEventListener('focus', () => {
+  if (tgPollToken) pollTGLoginOnce();
+});
+
+function openOTPBoxAfterBotStart() {
+  stopTGLoginPoll();
+  lastOtpChannel = 'telegram';
+  document.getElementById('otp-email-display').textContent = emailAddr;
+  const chLabel = document.getElementById('otp-channel-label');
+  const chHint = document.getElementById('otp-channel-hint');
+  if (chLabel) chLabel.textContent = 'Telegram';
+  if (chHint) chHint.innerHTML = 'Enter the 4-digit OTP received in your Telegram bot chat';
+  showStep('otp');
+  clearOTPBoxes();
+  document.getElementById('d0').focus();
+}
+
 function resetSendBtn() {
   const btn = document.getElementById('btn-send-otp');
+  const emBtn = document.getElementById('btn-send-email-otp');
   const tgBtn = document.getElementById('btn-tglink-continue');
-  if (btn) { btn.disabled = false; btn.textContent = 'Continue →'; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Send Telegram OTP →'; }
+  if (emBtn) { emBtn.disabled = false; emBtn.textContent = '📧 Send OTP to Email instead'; }
   if (tgBtn) { tgBtn.disabled = false; tgBtn.textContent = "I've linked — Send OTP"; }
 }
 
@@ -630,6 +755,7 @@ function clearOTPBoxes() {
 }
 
 function goBackToEmail() {
+  stopTGLoginPoll();
   if (resendInterval) clearInterval(resendInterval);
   clearOTPBoxes();
   showStep('email');

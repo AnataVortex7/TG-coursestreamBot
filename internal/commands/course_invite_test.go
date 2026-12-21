@@ -86,3 +86,21 @@ func TestCourseInviteNotParticipantErr(t *testing.T) {
 		t.Fatal("unexpected match for CHAT_ADMIN_REQUIRED")
 	}
 }
+
+func TestAutoSyncNormCopyMode(t *testing.T) {
+	if got := asNormCopyMode(""); got != "auto" {
+		t.Fatalf("empty -> %q, want auto", got)
+	}
+	if got := asNormCopyMode("fast"); got != "auto" {
+		t.Fatalf("fast -> %q, want auto", got)
+	}
+	if got := asNormCopyMode("auto"); got != "auto" {
+		t.Fatalf("auto -> %q, want auto", got)
+	}
+	if got := asNormCopyMode("bot_fast"); got != "bot_fast" {
+		t.Fatalf("bot_fast -> %q, want bot_fast", got)
+	}
+	if got := asNormCopyMode("full"); got != "full" {
+		t.Fatalf("full -> %q, want full", got)
+	}
+}

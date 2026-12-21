@@ -1,7 +1,8 @@
 // internal/db/db_adminmode.go
 //
-// Hidden Admin Mode — ALLOWED_USERS madhla admin chat madhe password takel
-// tevhach admin features chalu hotat. Locked astana to normal user.
+// Admin Mode — ALLOWED_USERS madhla admin default ON rahato ani password taklyavar
+// pan permanently ON rahato; jo paryant admin swatah Close/Lock karat nahi
+// (/close, /adminoff, "🔒 Close Admin") to paryant admin access kadhich band hot nahi.
 //
 // Don vegalya gosthi:
 //   - config admin (ALLOWED_USERS): olakh. Notifications, data ownership, userbot session.
@@ -17,8 +18,10 @@ import (
 	"EverythingSuckz/fsb/internal/utils"
 )
 
+const webAdminSessionKey = "web_admin_session_hash"
+
 // AdminChatPassword — BOT_ADMIN_PASSWORD, nasel tar ADMIN_PASS.
-// Doni nasel tar "" => hidden mode band (admin nehmi active, lock-out hot nahi).
+// Doni nasel tar "" => lock feature band (admin nehmi active, lock-out hot nahi).
 func AdminChatPassword() string {
 	if v := os.Getenv("BOT_ADMIN_PASSWORD"); v != "" {
 		return v
@@ -30,7 +33,8 @@ func adminUnlockKey(id int64) string {
 	return "admin_unlocked_" + strconv.FormatInt(id, 10)
 }
 
-// IsAdminActive — default locked. DB madhe state, mhanun restart nantar pan tikte.
+// IsAdminActive — default ON (true). DB madhe state save hote, mhanun restart nantar pan tikte.
+// Auto-timeout / auto-lock nahi: jo paryant admin swatah close/lock karat nahi to paryant ON rahate.
 func IsAdminActive(id int64) bool {
 	if !utils.Contains(config.ValueOf.AllowedUsers, id) {
 		return false
@@ -38,18 +42,15 @@ func IsAdminActive(id int64) bool {
 	if AdminChatPassword() == "" {
 		return true
 	}
-	if !GetSettingBool(adminUnlockKey(id), false) {
-		return false
+	if ColSettings == nil {
+		return true
 	}
-	// ADMIN_SESSION_HOURS > 0 asel tar tevdhya velane apoaap lock. 0 = manual.
-	if h, _ := strconv.Atoi(os.Getenv("ADMIN_SESSION_HOURS")); h > 0 {
-		at := GetSettingInt64(adminUnlockKey(id)+"_at", 0)
-		return time.Since(time.Unix(at, 0)) < time.Duration(h)*time.Hour
-	}
-	return true
+	// Default true: pratham pasun ON, ani transient DB error aala tari chukun band hot nahi.
+	// Fakt admin ne explicit Close/Lock (SetAdminUnlocked(id, false)) kelyavarch false hote.
+	return GetSettingBool(adminUnlockKey(id), true)
 }
 
-// SetAdminUnlocked — unlock/lock state save karto.
+// SetAdminUnlocked — unlock/lock state DB madhe save karto.
 func SetAdminUnlocked(id int64, on bool) error {
 	if on {
 		if err := SetSettingInt64(adminUnlockKey(id)+"_at", time.Now().Unix()); err != nil {
@@ -57,4 +58,29 @@ func SetAdminUnlocked(id int64, on bool) error {
 		}
 	}
 	return SetSettingBool(adminUnlockKey(id), on)
+}
+
+// SetWebAdminSessionHash — Web Admin Panel cha active session hash DB madhe persist karto
+// (server restart / redeploy nantar pan logout hou naye mhanun).
+func SetWebAdminSessionHash(hash string) error {
+	if ColSettings == nil {
+		return nil
+	}
+	return SetSettingString(webAdminSessionKey, hash)
+}
+
+// GetWebAdminSessionHash — DB madhla saved Web Admin Panel session hash.
+func GetWebAdminSessionHash() string {
+	if ColSettings == nil {
+		return ""
+	}
+	return GetSettingString(webAdminSessionKey, "")
+}
+
+// ClearWebAdminSession — explicit Logout var DB madhla session hash clear karto.
+func ClearWebAdminSession() error {
+	if ColSettings == nil {
+		return nil
+	}
+	return SetSettingString(webAdminSessionKey, "")
 }

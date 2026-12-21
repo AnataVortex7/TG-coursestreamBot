@@ -28,6 +28,7 @@ func (m *command) LoadStart(dispatcher dispatcher.Dispatcher) {
 	log := m.log.Named("start")
 	defer log.Sugar().Info("Loaded")
 	dispatcher.AddHandler(handlers.NewCommand("start", start))
+	dispatcher.AddHandler(handlers.NewCommand("weblogin", cmdWebLogin))
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(nil, handleReplyKeyboardButton), -4)
 }
 
@@ -494,31 +495,33 @@ func processTelegramLoginToken(ctx *ext.Context, u *ext.Update, chatID int64, to
 		return dispatcher.EndGroups
 	}
 
-	_ = db.MarkTGLoginTokenUsed(rec.ID)
+	// Mark token verified so the open website tab logs in automatically in background (no OTP needed)
+	_ = db.MarkTGLoginTokenVerified(rec.ID, chatID)
 
-	// ── लगेच OTP generate करून याच chat वर पाठवतो ──────────────────────────────
-	identifier := siteUser.Mobile
-	if identifier == "" {
-		identifier = siteUser.Email
-	}
-
-	otpPlain := generateLoginOTP()
-	otpHash, err := auth.HashPassword(otpPlain)
+	// ── Optional fallback: canonical 4-digit OTP + 1-click Magic Login Link ──
+	otpPlain, err := auth.CreateUserLoginOTP(siteUser)
 	if err != nil {
-		reply(ctx, u, "❌ Server error. Website वरून पुन्हा प्रयत्न करा.")
+		reply(ctx, u, "✅ *Verified!* Website tab var parat ja — aapoap login hoil.")
 		return dispatcher.EndGroups
 	}
-	if err := db.CreateOTP(identifier, otpHash); err != nil {
-		reply(ctx, u, "❌ Server error. Website वरून पुन्हा प्रयत्न करा.")
-		return dispatcher.EndGroups
+
+	var extra strings.Builder
+	if magicTok, merr := db.CreateMagicLoginToken(siteUser.ID); merr == nil && magicTok != "" {
+		host := strings.TrimRight(strings.TrimSpace(config.ValueOf.Host), "/")
+		if host != "" {
+			if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+				host = "https://" + host
+			}
+			extra.WriteString(fmt.Sprintf("\n\n⚡ 1-Click Direct Login (5 min valid):\n%s/login/magic?token=%s", host, magicTok))
+		}
 	}
 
 	reply(ctx, u, fmt.Sprintf(
-		"✅ *Telegram Linked!*\n\n"+
-			"🔐 तुमचा Login OTP: `%s`\n\n"+
-			"⏳ 10 मिनिटांत expire होईल.\n"+
-			"👉 website वर परत जाऊन हा OTP टाका.",
-		otpPlain,
+		"✅ *Verified! Instant Auto-Login Ready*\n\n"+
+			"🌐 आता तुमच्या browser tab वर परत जा — **without OTP आपोआप login** झालेलं असेल!\n\n"+
+			"🔐 *Optional Backup OTP* (auto-login झालं नाही तरच वापरा): `%s`\n"+
+			"⏳ 10 मिनिटांत expire होईल.%s",
+		otpPlain, extra.String(),
 	))
 	return dispatcher.EndGroups
 }
@@ -878,4 +881,40 @@ func handleReplyKeyboardButton(ctx *ext.Context, u *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 	return nil
+}
+
+// cmdWebLogin — /weblogin: Telegram madhunch 1-click Magic Login link + fresh 4-digit OTP deto.
+// Website var Telegram OTP yet nasel tar ha instant alternative login ahe.
+func cmdWebLogin(ctx *ext.Context, u *ext.Update) error {
+	chatID := u.EffectiveChat().GetID()
+	user, err := db.GetUserByTelegramID(chatID)
+	if err != nil || user == nil {
+		reply(ctx, u, "❌ Tumcha Telegram account website account shi link nahi.\n\nAdhi website var account create kara kiva admin kadun /settg karun ghya.")
+		return dispatcher.EndGroups
+	}
+	if !user.IsActive {
+		reply(ctx, u, "⛔ Tumcha account disabled ahe. Admin shi sampark kara.")
+		return dispatcher.EndGroups
+	}
+	magicTok, err := db.CreateMagicLoginToken(user.ID)
+	if err != nil {
+		reply(ctx, u, "❌ Login link banavtana error aala. Punha prayatna kara.")
+		return dispatcher.EndGroups
+	}
+	otpCode, _ := auth.CreateUserLoginOTP(user)
+	host := strings.TrimRight(strings.TrimSpace(config.ValueOf.Host), "/")
+	var sb strings.Builder
+	sb.WriteString("🌐 *Instant Web Login*\n\n")
+	if host != "" {
+		if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+			host = "https://" + host
+		}
+		sb.WriteString(fmt.Sprintf("🔗 1-Click Login (5 min valid, single-use):\n%s/login/magic?token=%s\n\n", host, magicTok))
+	}
+	if otpCode != "" {
+		sb.WriteString(fmt.Sprintf("🔐 Web Login OTP (10 min valid): `%s`\n(Website var mobile/email takun ha OTP taka)\n\n", otpCode))
+	}
+	sb.WriteString("🚫 Ha link kiva OTP kunalahi share karu naka.")
+	reply(ctx, u, sb.String())
+	return dispatcher.EndGroups
 }

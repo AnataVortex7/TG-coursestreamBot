@@ -50,10 +50,30 @@ func adminPass() string {
 // ─── Admin session store (in-memory, HttpOnly cookie) ────────────────────────
 
 var (
-	adminSessions   sync.Map // token(string) → expiry(time.Time)
+	adminSessions   sync.Map // token(string) → true (persistent until explicit Logout)
 	adminCookieName = "fsb_admin"
-	adminSessionTTL = 8 * time.Hour
+	adminSessionTTL = 365 * 24 * time.Hour
 )
+
+func hashAdminToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+func isAdminTokenValid(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	if _, ok := adminSessions.Load(tok); ok {
+		return true
+	}
+	// Server restart/redeploy nantar DB madhun session restore kara (jo paryant Logout kela nahi).
+	if stored := db.GetWebAdminSessionHash(); stored != "" && secureEqual(hashAdminToken(tok), stored) {
+		adminSessions.Store(tok, true)
+		return true
+	}
+	return false
+}
 
 func genAdminToken() string {
 	b := make([]byte, 32)
@@ -193,15 +213,7 @@ func isAdminLoggedIn(c *gin.Context) bool {
 	if err != nil || tok == "" {
 		return false
 	}
-	val, ok := adminSessions.Load(tok)
-	if !ok {
-		return false
-	}
-	if time.Now().After(val.(time.Time)) {
-		adminSessions.Delete(tok)
-		return false
-	}
-	return true
+	return isAdminTokenValid(tok)
 }
 
 // adminLogin — POST /api/admin/login
@@ -263,7 +275,8 @@ func adminLogin(c *gin.Context) {
 	})
 
 	tok := genAdminToken()
-	adminSessions.Store(tok, time.Now().Add(adminSessionTTL))
+	adminSessions.Store(tok, true)
+	_ = db.SetWebAdminSessionHash(hashAdminToken(tok))
 
 	// Secure=true in production (HTTPS), false in dev
 	secure := !config.ValueOf.Dev
@@ -279,6 +292,7 @@ func adminLogout(c *gin.Context) {
 	if tok, err := c.Cookie(adminCookieName); err == nil {
 		adminSessions.Delete(tok)
 	}
+	_ = db.ClearWebAdminSession()
 	c.SetCookie(adminCookieName, "", -1, "/", "", false, true)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -293,14 +307,7 @@ func adminAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		val, ok := adminSessions.Load(tok)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Session expired"})
-			c.Abort()
-			return
-		}
-		if time.Now().After(val.(time.Time)) {
-			adminSessions.Delete(tok)
+		if !isAdminTokenValid(tok) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Session expired"})
 			c.Abort()
 			return

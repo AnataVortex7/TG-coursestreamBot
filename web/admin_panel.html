@@ -1118,7 +1118,16 @@
             <span id="as-cap-result" style="font-size:13px;margin-left:8px"></span>
           </div>
 
-          <div style="margin-top:16px;font-weight:600;font-size:13px">5️⃣ Name &amp; Schedule</div>
+          <div style="margin-top:16px;font-weight:600;font-size:13px">5️⃣ Copy Mode, Name &amp; Schedule</div>
+          <div class="form-row" style="margin-top:6px">
+            <label>Copy Method</label>
+            <select id="as-mode">
+              <option value="auto" selected>⚡ Smart Auto (Bot Source madhe Admin asel tar Fast Copy — nahitar Userbot Download→Upload)</option>
+              <option value="bot_fast">🤖 Bot Fast Copy Only (Zero Download/Upload — Source madhe Main Bot Admin hava)</option>
+              <option value="full">⬇️⬆️ Always Userbot Download → Bot Upload (Forward-Protected / No-Bot Source)</option>
+            </select>
+            <div style="font-size:11px;color:#64748b;margin-top:3px">ℹ️ Telegram var Source channel forward-protected (Content Protection ON) asel tar server-side copy block hote — Smart Auto madhe automatically Userbot Download→Upload vaparla jato.</div>
+          </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
             <div class="form-row"><label>Task Name</label><input type="text" id="as-name" placeholder="e.g. MPSC Batch Sync"/></div>
             <div class="form-row"><label>Times (IST, comma)</label><input type="text" id="as-times" value="09:00, 21:00"/></div>
@@ -3841,6 +3850,7 @@ async function loadAutoSync(silent = false) {
             <div style="font-size:12px;color:#666;margin-top:4px;display:flex;gap:12px;flex-wrap:wrap">
               <span>🔑 Source: <code>${esc(t.session_key || 'main')}</code></span>
               ${t.dest_session_key && t.dest_session_key !== t.session_key ? `<span>🎯 Dest Acct: <code>${esc(t.dest_session_key === 'bot' ? '🤖 Main Bot' : t.dest_session_key)}</code></span>` : ''}
+              <span>${t.mode === 'bot_fast' ? '🤖 Bot Fast Copy' : (t.mode === 'full' ? '⬇️⬆️ Userbot Full' : '⚡ Smart Auto')}</span>
               <span>⚡ Mode: <b>${esc(t.mode || 'full')}</b></span>
               <span>📂 Topics: <b>${t.mirror_topics ? 'Mirror ON' : 'OFF'}</b></span>
               ${(t.topic_rules || []).length ? `<span>🧩 Topic rules: <b>${t.topic_rules.length}</b></span>` : ''}
@@ -4303,6 +4313,7 @@ async function asCreateTask() {
     times: document.getElementById('as-times').value.trim(),
     session_key: asSessionKey(),
     dest_session_key: asDestSessionKey(),
+    mode: (document.getElementById('as-mode')?.value || 'auto'),
     mirror_topics: document.getElementById('as-mirror').checked,
     topic_field: (document.getElementById('as-tfield')?.value || '').trim(),
     topic_max_words: parseInt(document.getElementById('as-twords')?.value || '0', 10) || 0,
@@ -4337,7 +4348,7 @@ async function asEditConfig(id) {
   ov.innerHTML = `<div class="modal" style="max-width:520px;max-height:90vh;overflow:auto">
     <div class="modal-title">⚙️ Task Config — ${esc(t.name)}</div>
     <div class="form-row"><label>Userbot Session</label><select id="ec-sess">${keys.map(k => opt(k, label(k), curKey)).join('')}</select></div>
-    <div class="form-row" style="margin-top:8px"><label>Mode</label><select id="ec-mode">${opt('full', 'full (download + reupload)', t.mode || 'full')}${opt('fast', 'fast (reference copy)', t.mode || 'full')}</select></div>
+    <div class="form-row" style="margin-top:8px"><label>Copy Method</label><select id="ec-mode">${opt('auto', '⚡ Smart Auto (Bot Fast Copy → Userbot fallback)', t.mode === 'fast' ? 'auto' : (t.mode || 'auto'))}${opt('bot_fast', '🤖 Bot Fast Copy Only (no download/upload)', t.mode || 'auto')}${opt('full', '⬇️⬆️ Always Userbot Download → Upload', t.mode || 'auto')}</select></div>
     <div class="form-row" style="margin-top:8px"><label>Caption Topic Word (empty = OFF)</label><input type="text" id="ec-tfield" value="${esc(t.topic_field || '')}" placeholder="e.g. Topic, Subject, Batch"/></div>
     <div class="form-row" style="margin-top:8px"><label>Topic Words (0 = complete line)</label><input type="number" id="ec-twords" min="0" value="${parseInt(t.topic_max_words || 0, 10)}"/></div>
     <div class="form-row" style="margin-top:8px"><label>Source Forum Topics Mirror</label><select id="ec-mirror">${opt('1', 'ON', t.mirror_topics ? '1' : '0')}${opt('0', 'OFF', t.mirror_topics ? '1' : '0')}</select></div>

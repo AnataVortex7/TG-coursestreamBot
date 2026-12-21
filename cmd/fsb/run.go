@@ -76,7 +76,8 @@ func runApp(cmd *cobra.Command, args []string) {
 		log.Sugar().Fatalf("Failed to start main bot: %v", err)
 	}
 	commands.MainBotClient = mainBot
-	auth.SendTelegramOTP = bot.SendOTPToTelegram // OTP-via-telegram wiring (import cycle टाळण्यासाठी DI)
+	auth.SendTelegramOTP = bot.SendOTPToTelegram
+	auth.GetBotUsername = bot.ActiveBotUsername // OTP-via-telegram wiring (import cycle टाळण्यासाठी DI)
 	cache.InitCache(log)
 
 	// Wire all commands hooks BEFORE starting background workers (avoids startup data race)

@@ -44,6 +44,12 @@ func (e *allRoutes) LoadWeb(r *Route) {
 	// POST /login/password       → alternate login (Telegram OTP न मिळाल्यास fallback)
 	r.Engine.POST("/login/password", auth.DoPasswordLogin)
 
+	// GET /login/magic?token=... → 1-click Telegram /weblogin link
+	r.Engine.GET("/login/magic", auth.MagicLoginHandler)
+
+	// POST /login/tg/poll        → background auto-login check after /start totp_<token>
+	r.Engine.POST("/login/tg/poll", auth.PollTGLoginHandler)
+
 	// ── Admin Panel ────────────────────────────────────────────────────────────
 	// Admin session नसेल तर HTML page देखील serve होत नाही
 	// Browser inspect केलं तरी routes/code दिसणार नाही

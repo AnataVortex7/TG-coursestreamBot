@@ -681,7 +681,83 @@ func asTransformTextRaw(t *db.AutoSyncTask, m *tg.Message) (string, []tg.Message
 type asSendOpt struct {
 	Placeholder bool
 	EditID      int
-	Unresolved  *int // out: source links jyanche destination message ajun nahit
+	Unresolved  *int    // out: source links jyanche destination message ajun nahit
+	BotSrc      *asChat // non-nil when Main Bot has access/admin in Source channel (enables zero-download fast copy)
+}
+
+// asNormCopyMode — valid transfer modes: "auto" (default), "bot_fast", "full".
+// Legacy "fast" maps to "auto" (Bot Fast Copy if bot is admin in source, else Userbot download/upload).
+func asNormCopyMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "bot_fast":
+		return "bot_fast"
+	case "full":
+		return "full"
+	default:
+		return "auto"
+	}
+}
+
+// asNeedsFilenameRename — replace rule mule document cha filename badalto ka (badalt asel tar re-upload lagto).
+func asNeedsFilenameRename(t *db.AutoSyncTask, media tg.MessageMediaClass) bool {
+	if t == nil || len(asRulesFor(t)) == 0 {
+		return false
+	}
+	md, ok := media.(*tg.MessageMediaDocument)
+	if !ok {
+		return false
+	}
+	d, ok := md.Document.AsNotEmpty()
+	if !ok {
+		return false
+	}
+	origName := ""
+	for _, a := range d.Attributes {
+		if fa, ok := a.(*tg.DocumentAttributeFilename); ok && fa.FileName != "" {
+			origName = fa.FileName
+			break
+		}
+	}
+	if origName == "" {
+		return false
+	}
+	return asRenameFile(t, origName) != origName
+}
+
+// asBotFetchFastMedia — Main Bot kadun source message fetch karun bot cha swatahcha valid InputMedia banvto
+// (zero download, zero upload — instant server-side copy). Forward-protected/no-access asel tar error deto.
+func asBotFetchFastMedia(ctx context.Context, botSrc *asChat, msgID int) (tg.InputMediaClass, error) {
+	if MainBotClient == nil || botSrc == nil || botSrc.Input == nil || msgID <= 0 {
+		return nil, errors.New("bot source access nahi")
+	}
+	res, err := utils.ExecuteWithFloodWait(ctx, func() (tg.MessagesMessagesClass, error) {
+		return MainBotClient.API().ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: botSrc.Input,
+			ID:      []tg.InputMessageClass{&tg.InputMessageID{ID: msgID}},
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	bm := bfMsgs(res)[msgID]
+	if bm == nil || bm.Media == nil {
+		return nil, errors.New("bot la source media sapadla nahi")
+	}
+	switch md := bm.Media.(type) {
+	case *tg.MessageMediaPhoto:
+		ph, ok := md.Photo.AsNotEmpty()
+		if !ok {
+			return nil, errors.New("photo empty")
+		}
+		return &tg.InputMediaPhoto{ID: &tg.InputPhoto{ID: ph.ID, AccessHash: ph.AccessHash, FileReference: ph.FileReference}}, nil
+	case *tg.MessageMediaDocument:
+		d, ok := md.Document.AsNotEmpty()
+		if !ok {
+			return nil, errors.New("document empty")
+		}
+		return &tg.InputMediaDocument{ID: &tg.InputDocument{ID: d.ID, AccessHash: d.AccessHash, FileReference: d.FileReference}}, nil
+	}
+	return nil, errAsUnsupported
 }
 
 func asSendOne(ctx context.Context, c *gotgproto.Client, t *db.AutoSyncTask, dst *asChat, m *tg.Message, destTopic, replyDest int, opt asSendOpt) (int, error) {
@@ -917,11 +993,17 @@ func asSendOne(ctx context.Context, c *gotgproto.Client, t *db.AutoSyncTask, dst
 
 	var destID int
 	var sendErr error
-	tryFull := true // fast (file-reference copy) userbot->bot madhe chalat nahi — nehmi full (userbot download → bot upload)
+	_ = buildFast // retained for reference
+	copyMode := asNormCopyMode(t.Mode)
+	tryBotFast := copyMode != "full" && opt.BotSrc != nil && !opt.Placeholder && opt.EditID == 0
+	if copyMode == "auto" && asNeedsFilenameRename(t, media) {
+		tryBotFast = false // filename rename requires re-upload
+	}
+	tryFull := !tryBotFast
 
-	if !tryFull { // fast
-		asProgSub(tid, "⚡ Fast copy", 0, 0)
-		im, err := buildFast()
+	if tryBotFast {
+		asProgSub(tid, "⚡ Bot Fast Copy (0 MB download/upload)", 0, 0)
+		im, err := asBotFetchFastMedia(ctx, opt.BotSrc, m.ID)
 		if err == nil {
 			destID, sendErr = sendMedia(im)
 		} else {
@@ -931,8 +1013,14 @@ func asSendOne(ctx context.Context, c *gotgproto.Client, t *db.AutoSyncTask, dst
 			if ctx.Err() != nil || isTransientConnErr(sendErr) {
 				return 0, sendErr
 			}
-			tryFull = true // fast fail → full fallback
+			if copyMode == "bot_fast" {
+				return 0, fmt.Errorf("Bot Fast Copy fail (source forward-protected kiva bot admin nahi): %w", sendErr)
+			}
+			// Smart Auto fallback: forward-protected (CHAT_FORWARDS_RESTRICTED) kiva bot access naslyas userbot download→upload
+			tryFull = true
 		}
+	} else if copyMode == "bot_fast" {
+		return 0, errors.New("Bot Fast Copy mode sathi Main Bot Source channel madhe Admin asava")
 	}
 	if tryFull {
 		im, cleanup, err := buildFull()
@@ -1236,6 +1324,16 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 	if !dst.CanPost {
 		return asFinishEx(t, "❌ Destination: bot la tya channel madhe post karnyacha (admin) access nahi.", 0, true, true)
 	}
+	copyMode := asNormCopyMode(t.Mode)
+	var botSrc *asChat
+	if copyMode != "full" {
+		if bs, berr := asResolveViaBot(ctx, t.SourceChat); berr == nil && bs != nil {
+			botSrc = bs
+		}
+		if copyMode == "bot_fast" && botSrc == nil {
+			return asFinishEx(t, "❌ Bot Fast Copy mode sathi Main Bot Source channel madhe Admin asava (nahitar mode 'auto' kiva 'full' kara).", 0, true, true)
+		}
+	}
 
 	type fetchRes struct {
 		msgs    []*tg.Message
@@ -1431,7 +1529,7 @@ func runAutoSyncTask(parent context.Context, taskID string, manual bool) string 
 		stallFails := 0
 		for attempt := 1; attempt <= 3; attempt++ {
 			destID, sendErr = asGuard(ctx, taskID, func(gctx context.Context) (int, error) {
-				return asSendOne(gctx, holder.Get(), t, dst, m, destTopic, replyDest, asSendOpt{Unresolved: &unresLinks})
+				return asSendOne(gctx, holder.Get(), t, dst, m, destTopic, replyDest, asSendOpt{Unresolved: &unresLinks, BotSrc: botSrc})
 			})
 			if sendErr == nil || ctx.Err() != nil || errors.Is(sendErr, errAsUnsupported) {
 				break

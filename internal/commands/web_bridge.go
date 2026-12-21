@@ -285,7 +285,7 @@ func WebGetAutoSyncProgress(taskIDHex string) string {
 	return asRenderProgress(taskIDHex, false)
 }
 
-func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, destSessionKey, topicField string, topicMaxWords int, mirror bool, rules []db.TopicRule) (*db.AutoSyncTask, string, error) {
+func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, destSessionKey, mode, topicField string, topicMaxWords int, mirror bool, rules []db.TopicRule) (*db.AutoSyncTask, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("Sync %d", srcID)
@@ -319,7 +319,7 @@ func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, d
 		Times:          times,
 		Enabled:        true,
 		OwnerID:        primaryAdminID(),
-		Mode:           "full",
+		Mode:           asNormCopyMode(mode),
 		MirrorTopics:   mirror,
 		TopicField:     strings.TrimSpace(topicField),
 		TopicMaxWords:  topicMaxWords,
@@ -484,8 +484,8 @@ func WebUpdateAutoSyncConfig(taskIDHex, name, sessionKey, mode string, mirrorTop
 	if strings.TrimSpace(sessionKey) != "" {
 		fields["session_key"] = strings.TrimSpace(sessionKey)
 	}
-	if mode == "fast" || mode == "full" {
-		fields["mode"] = mode
+	if mode == "auto" || mode == "bot_fast" || mode == "fast" || mode == "full" {
+		fields["mode"] = asNormCopyMode(mode)
 	}
 	return db.SetAutoSyncFields(oid, fields)
 }

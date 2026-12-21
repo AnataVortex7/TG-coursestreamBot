@@ -67,3 +67,18 @@ func TestCourseInviteJSONTags(t *testing.T) {
 		t.Fatalf("joined_name = %v, want Rahul Patil", m["joined_name"])
 	}
 }
+
+func TestNormalizeMobileCandidates(t *testing.T) {
+	cands := NormalizeMobileCandidates("+91 98765-43210")
+	want := map[string]bool{"9876543210": false, "919876543210": false, "+919876543210": false, "09876543210": false}
+	for _, c := range cands {
+		if _, ok := want[c]; ok {
+			want[c] = true
+		}
+	}
+	for k, found := range want {
+		if !found {
+			t.Fatalf("expected candidate %q in %v", k, cands)
+		}
+	}
+}

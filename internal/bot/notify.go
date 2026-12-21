@@ -74,22 +74,32 @@ func SendTelegramDM(userID int64, text string) error {
 
 	peer := Bot.PeerStorage.GetInputPeerById(userID)
 	inputPeer, ok := peer.(*tg.InputPeerUser)
-	if ok {
-		ctx := Bot.CreateContext()
-		_, err := Bot.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+	var mtErr error
+	if ok && inputPeer != nil && inputPeer.AccessHash != 0 {
+		ctx, cancel := context.WithTimeout(Bot.CreateContext(), 8*time.Second)
+		_, mtErr = Bot.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 			Peer:     inputPeer,
 			Message:  text,
 			RandomID: rand.Int63(),
 		})
-		if err == nil {
+		cancel()
+		if mtErr == nil {
 			return nil
 		}
+		log.Printf("[SendTelegramDM] MTProto send to %d failed (%v) — falling back to HTTP Bot API", userID, mtErr)
 	}
 
-	// [FALLBACK] MTProto peer cache miss or error — HTTP Bot API चा वापर करून थेट DM पाठवतो
+	// [FALLBACK] MTProto peer cache miss / timeout / error — HTTP Bot API चा वापर करून थेट DM पाठवतो
 	botToken := config.ValueOf.BotToken
 	if botToken != "" {
-		return sendHTTPDM(botToken, userID, text)
+		if hErr := sendHTTPDM(botToken, userID, text); hErr != nil {
+			log.Printf("[SendTelegramDM] HTTP Bot API send to %d failed: %v", userID, hErr)
+			return hErr
+		}
+		return nil
+	}
+	if mtErr != nil {
+		return mtErr
 	}
 	return fmt.Errorf("telegram peer cache madhe nahi (user %d)", userID)
 }
@@ -151,12 +161,21 @@ func sendHTTPDM(botToken string, userID int64, text string) error {
 // ने warm केलेला असतो (linked users साठी), त्यामुळे redeploy नंतरही लगेच काम करतो.
 func SendOTPToTelegram(telegramID int64, otpPlain string) error {
 	text := fmt.Sprintf(
-		"🔐 *Login OTP*\n\n"+
-			"तुमचा code: `%s`\n\n"+
+		"🔐 Login OTP\n\n"+
+			"तुमचा code: %s\n\n"+
 			"⏳ 10 मिनिटांत expire होईल.\n"+
 			"🚫 हा OTP कुणालाही (agent/admin सकट) share करू नका.",
 		otpPlain,
 	)
+	// Prefer direct HTTP Bot API first for OTP (never needs MTProto peer cache, fast 15s timeout),
+	// fallback to MTProto if HTTP fails.
+	if config.ValueOf.BotToken != "" && telegramID > 0 {
+		if err := sendHTTPDM(config.ValueOf.BotToken, telegramID, text); err == nil {
+			return nil
+		} else {
+			log.Printf("[SendOTPToTelegram] HTTP Bot API failed for %d (%v) — trying MTProto", telegramID, err)
+		}
+	}
 	return SendTelegramDM(telegramID, text)
 }
 
@@ -227,4 +246,42 @@ func SetAttractiveBotMenuCommands(botToken string) {
 			log.Printf("[BotMenu] Telegram setChatMenuButton response: %s", string(mBody))
 		}
 	}
+}
+
+var (
+	cachedBotUsername string
+)
+
+// ActiveBotUsername — navin BOT_TOKEN takla asel ani BOT_USERNAME env update nasel tari
+// live bot cha khara @username (Bot.Self -> getMe API -> config.BotUsername) return karto.
+func ActiveBotUsername() string {
+	if Bot != nil && Bot.Self != nil && strings.TrimSpace(Bot.Self.Username) != "" {
+		u := strings.TrimPrefix(strings.TrimSpace(Bot.Self.Username), "@")
+		cachedBotUsername = u
+		return u
+	}
+	if cachedBotUsername != "" {
+		return cachedBotUsername
+	}
+	if tok := config.ValueOf.BotToken; tok != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://api.telegram.org/bot%s/getMe", tok), nil)
+		if err == nil {
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				defer resp.Body.Close()
+				var out struct {
+					OK     bool `json:"ok"`
+					Result struct {
+						Username string `json:"username"`
+					} `json:"result"`
+				}
+				if json.NewDecoder(resp.Body).Decode(&out) == nil && out.OK && strings.TrimSpace(out.Result.Username) != "" {
+					cachedBotUsername = strings.TrimPrefix(strings.TrimSpace(out.Result.Username), "@")
+					return cachedBotUsername
+				}
+			}
+		}
+	}
+	return strings.TrimPrefix(strings.TrimSpace(config.ValueOf.BotUsername), "@")
 }
