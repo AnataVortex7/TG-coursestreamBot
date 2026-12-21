@@ -167,3 +167,6 @@ func GetAllUserBotSessions() ([]UserBotSessionDoc, error) {
 	}
 	return docs, nil
 }
+
+// SystemUserbotKey — ya server cha system userbot key.
+func SystemUserbotKey() string { return userbotKey(0) }

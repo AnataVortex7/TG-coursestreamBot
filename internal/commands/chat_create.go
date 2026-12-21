@@ -121,7 +121,7 @@ func cmdNewChat(ctx *ext.Context, u *ext.Update) error {
 
 // ncBegin — wizard suru. onDone != nil => embedded (AutoSync destination madhun): course bot nehmi admin hoto, ani banlyavar callback.
 func ncBegin(ctx *ext.Context, u *ext.Update, senderID int64, defaultKey string, onDone func(*ext.Context, *ext.Update, *asChat)) {
-	docs, err := db.GetAllUserBotSessions()
+	docs, err := liveUserbotSessions()
 	if err != nil || len(docs) == 0 {
 		reply(ctx, u, "❌ Ekahi userbot account login nahi.\n\n/asaccount ne account login kara, mag /newchat.")
 		return

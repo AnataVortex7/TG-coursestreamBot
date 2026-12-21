@@ -2446,7 +2446,7 @@ func renderPremiumMenuView(userID int64) (string, tg.ReplyMarkupClass) {
 }
 
 func renderImpersonateMenu(senderID int64) (string, tg.ReplyMarkupClass) {
-	docs, err := db.GetAllUserBotSessions()
+	docs, err := liveUserbotSessions()
 	if err != nil || len(docs) == 0 {
 		text := "❌ कोणीही Userbot ने login केलेलं नाही!"
 		markup := &tg.ReplyInlineMarkup{Rows: []tg.KeyboardButtonRow{

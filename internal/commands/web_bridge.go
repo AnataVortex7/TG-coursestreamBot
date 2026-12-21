@@ -206,7 +206,7 @@ type WebUserbotInfo struct {
 }
 
 func WebListUserbotSessions() []WebUserbotInfo {
-	docs, err := db.GetAllUserBotSessions()
+	docs, err := liveUserbotSessions()
 	if err != nil {
 		return []WebUserbotInfo{}
 	}

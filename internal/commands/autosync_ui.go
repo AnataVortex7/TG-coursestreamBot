@@ -412,7 +412,7 @@ func asWizardStep(ctx *ext.Context, u *ext.Update, senderID int64, w *asWizard, 
 			reply(ctx, u, "❌ Task cha naav 1-60 characters dya:")
 			return
 		}
-		docs, err := db.GetAllUserBotSessions()
+		docs, err := liveUserbotSessions()
 		if err != nil || len(docs) == 0 {
 			clearASWizard(senderID)
 			asReplyWithButtons(ctx, u, "❌ Ekahi userbot account login nahi.\n\n🔑 Khali cha button ne account login kara, mag ➕ New Task.")
