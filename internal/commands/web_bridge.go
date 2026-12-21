@@ -194,8 +194,9 @@ type WebAutoSyncItem struct {
 	TotalCopied   int64            `json:"total_copied"`
 	LastError     string           `json:"last_error"`
 	Resume        bool             `json:"resume"`
-	Running       bool             `json:"running"`
-	Progress      string           `json:"progress"`
+	Running       bool                 `json:"running"`
+	Progress      string               `json:"progress"`
+	ProgressInfo  *WebAutoSyncProgress `json:"progress_info,omitempty"`
 }
 
 type WebUserbotInfo struct {
@@ -237,8 +238,10 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 		hex := t.ID.Hex()
 		_, running := asRunning.Load(hex)
 		prog := ""
+		var progInfo *WebAutoSyncProgress
 		if running {
 			prog = asRenderProgress(hex, false)
+			progInfo = asBuildProgressInfo(hex)
 		}
 		lastRun := ""
 		if !t.LastRunAt.IsZero() {
@@ -272,6 +275,7 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 			Resume:        t.Resume,
 			Running:       running,
 			Progress:      prog,
+			ProgressInfo:  progInfo,
 		})
 	}
 	return out, nil

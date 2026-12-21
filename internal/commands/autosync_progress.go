@@ -42,10 +42,14 @@ type asProgress struct {
 	Beyond     int // per-run cap mule pudhchya run la gelele
 	CurMsgID   int
 	CurDesc    string
-	Sub        string // "⬇️ Download" / "⬆️ Upload" / "⚡ Fast copy"
-	SubWritten int64
-	SubTotal   int64
-	Finished   bool
+	Sub            string // "⬇️ Download" / "⬆️ Upload" / "⚡ Fast copy"
+	SubWritten     int64
+	SubTotal       int64
+	SubStarted     time.Time // current file transfer start time
+	SubSampleAt    time.Time // last speed sample time
+	SubSampleBytes int64     // bytes at last speed sample
+	SubSpeedBps    float64   // smoothed transfer speed (bytes/sec)
+	Finished       bool
 	Touched    time.Time // shevtcha progress (bytes / phase badal) — stall watchdog sathi
 	GraceUntil time.Time // FloodWait/backoff madhe watchdog band
 }
@@ -77,9 +81,32 @@ func asProgSub(id, label string, written, total int64) {
 	if p == nil {
 		return
 	}
+	now := time.Now()
+	// Navin transfer suru (label badalla kiva bytes reset) -> speed window reset kara.
+	if p.Sub != label || written < p.SubWritten || p.SubStarted.IsZero() {
+		p.SubStarted = now
+		p.SubSampleAt = now
+		p.SubSampleBytes = written
+		p.SubSpeedBps = 0
+	} else if written > p.SubWritten {
+		if dt := now.Sub(p.SubSampleAt).Seconds(); dt >= 0.4 {
+			inst := float64(written-p.SubSampleBytes) / dt
+			if p.SubSpeedBps <= 0 {
+				p.SubSpeedBps = inst
+			} else {
+				p.SubSpeedBps = 0.65*p.SubSpeedBps + 0.35*inst
+			}
+			p.SubSampleAt = now
+			p.SubSampleBytes = written
+		} else if p.SubSpeedBps <= 0 {
+			if el := now.Sub(p.SubStarted).Seconds(); el >= 0.25 && written > 0 {
+				p.SubSpeedBps = float64(written) / el
+			}
+		}
+	}
 	// Touch fakt jevha label badalla kiva bytes pudhe gele (real progress) — repeat call la nahi.
 	if p.Sub != label || p.SubWritten != written || p.SubTotal != total {
-		p.Touched = time.Now()
+		p.Touched = now
 	}
 	p.Sub, p.SubWritten, p.SubTotal = label, written, total
 }
@@ -88,6 +115,7 @@ func asProgFinish(id string) {
 	asProgUpdate(id, func(p *asProgress) {
 		p.Finished = true
 		p.Sub, p.CurDesc = "", ""
+		p.SubWritten, p.SubTotal, p.SubSpeedBps = 0, 0, 0
 	})
 }
 
@@ -102,6 +130,31 @@ func asProgSnapshot(id string) (asProgress, bool) {
 }
 
 // ─── formatting helpers ──────────────────────────────────────────────────────
+
+func asHumanSpeed(bps float64) string {
+	if bps <= 0 {
+		return ""
+	}
+	const k = 1024.0
+	switch {
+	case bps >= k*k:
+		return fmt.Sprintf("%.2f MB/s", bps/(k*k))
+	case bps >= k:
+		return fmt.Sprintf("%.0f KB/s", bps/k)
+	default:
+		return fmt.Sprintf("%.0f B/s", bps)
+	}
+}
+
+func asEffSpeed(snap asProgress) float64 {
+	if snap.SubSpeedBps <= 0 {
+		return 0
+	}
+	if !snap.Touched.IsZero() && time.Since(snap.Touched) > 10*time.Second {
+		return 0
+	}
+	return snap.SubSpeedBps
+}
 
 func asHumanSize(n int64) string {
 	const k = 1024.0
@@ -248,8 +301,23 @@ func asRenderProgress(taskHex string, live bool) string {
 				sb.WriteString(fmt.Sprintf("\n🎯 Ata: %s\n    (source msg %d)\n", snap.CurDesc, snap.CurMsgID))
 			}
 			if snap.Sub != "" {
+				effBps := asEffSpeed(snap)
+				spd := asHumanSpeed(effBps)
 				if snap.SubTotal > 0 {
-					sb.WriteString(fmt.Sprintf("%s %d%% — %s / %s\n", snap.Sub, int(snap.SubWritten*100/snap.SubTotal), asHumanSize(snap.SubWritten), asHumanSize(snap.SubTotal)))
+					subPct := int(snap.SubWritten * 100 / snap.SubTotal)
+					if subPct > 100 {
+						subPct = 100
+					}
+					extra := ""
+					if spd != "" {
+						extra = " • ⚡ " + spd
+						if snap.SubTotal > snap.SubWritten {
+							extra += " (ETA ~" + asDur(time.Duration(float64(snap.SubTotal-snap.SubWritten)/effBps)*time.Second) + ")"
+						}
+					}
+					sb.WriteString(fmt.Sprintf("%s %d%% — %s / %s%s\n", snap.Sub, subPct, asHumanSize(snap.SubWritten), asHumanSize(snap.SubTotal), extra))
+				} else if spd != "" {
+					sb.WriteString(fmt.Sprintf("%s… • ⚡ %s\n", snap.Sub, spd))
 				} else {
 					sb.WriteString(snap.Sub + "…\n")
 				}
@@ -525,4 +593,84 @@ func (m *command) LoadAutoSyncProgress(d dispatcher.Dispatcher) {
 	defer log.Sugar().Info("Loaded AutoSync progress (/asprogress + live buttons)")
 	d.AddHandler(handlers.NewCommand("asprogress", adminOnly(cmdASProgress)))
 	d.AddHandler(handlers.NewCallbackQuery(filters.CallbackQuery.Prefix("asp:"), handleASProgressCb))
+}
+
+// WebAutoSyncProgress — Admin Panel UI sathi structured per-task live progress (zero Telegram API calls).
+type WebAutoSyncProgress struct {
+	Phase      string  `json:"phase"`
+	Mode       string  `json:"mode"`
+	Done       int     `json:"done"`
+	Total      int     `json:"total"`
+	Pct        int     `json:"pct"`
+	Copied     int     `json:"copied"`
+	Skipped    int     `json:"skipped"`
+	Errors     int     `json:"errors"`
+	Beyond     int     `json:"beyond"`
+	CurMsgID   int     `json:"cur_msg_id"`
+	CurDesc    string  `json:"cur_desc"`
+	Sub        string  `json:"sub"`
+	SubPct     int     `json:"sub_pct"`
+	SubWritten string  `json:"sub_written"`
+	SubTotal   string  `json:"sub_total"`
+	SpeedText  string  `json:"speed_text"`
+	SpeedMBps  float64 `json:"speed_mbps"`
+	SubETA     string  `json:"sub_eta"`
+	Elapsed    string  `json:"elapsed"`
+	ETA        string  `json:"eta"`
+}
+
+func asBuildProgressInfo(taskHex string) *WebAutoSyncProgress {
+	snap, has := asProgSnapshot(taskHex)
+	if !has {
+		return nil
+	}
+	pct := 0
+	if snap.Total > 0 {
+		pct = snap.Done * 100 / snap.Total
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	subPct := 0
+	if snap.SubTotal > 0 {
+		subPct = int(snap.SubWritten * 100 / snap.SubTotal)
+		if subPct > 100 {
+			subPct = 100
+		}
+	}
+	effBps := asEffSpeed(snap)
+	subETA := ""
+	if effBps > 0 && snap.SubTotal > snap.SubWritten {
+		subETA = asDur(time.Duration(float64(snap.SubTotal-snap.SubWritten)/effBps) * time.Second)
+	}
+	el := time.Since(snap.Started)
+	if snap.Started.IsZero() {
+		el = 0
+	}
+	eta := ""
+	if snap.Done > 0 && snap.Total > snap.Done {
+		eta = asDur(el / time.Duration(snap.Done) * time.Duration(snap.Total-snap.Done))
+	}
+	return &WebAutoSyncProgress{
+		Phase:      snap.Phase,
+		Mode:       snap.Mode,
+		Done:       snap.Done,
+		Total:      snap.Total,
+		Pct:        pct,
+		Copied:     snap.Copied,
+		Skipped:    snap.Skipped,
+		Errors:     snap.Errors,
+		Beyond:     snap.Beyond,
+		CurMsgID:   snap.CurMsgID,
+		CurDesc:    snap.CurDesc,
+		Sub:        snap.Sub,
+		SubPct:     subPct,
+		SubWritten: asHumanSize(snap.SubWritten),
+		SubTotal:   asHumanSize(snap.SubTotal),
+		SpeedText:  asHumanSpeed(effBps),
+		SpeedMBps:  float64(int(effBps/(1024*1024)*100+0.5)) / 100,
+		SubETA:     subETA,
+		Elapsed:    asDur(el),
+		ETA:        eta,
+	}
 }

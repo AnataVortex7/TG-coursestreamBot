@@ -299,7 +299,11 @@ func cmdInvites(ctx *ext.Context, u *ext.Update) error {
 		}
 		line := fmt.Sprintf("%s | %s → %s\n   👤 for: %s | 🆔 %s", icon[inv.Status], clipRunes(inv.CourseTtl, 24), clipRunes(inv.ChatTitle, 24), who, inv.ID.Hex())
 		if inv.Status == db.InviteUsed {
-			line += fmt.Sprintf("\n   ✅ joined: %d (%s)", inv.JoinedTG, inv.UsedAt.In(istLoc()).Format("02 Jan 15:04"))
+			invCopy := inv
+			line += fmt.Sprintf("\n   ✅ joined: %s (%s)", ciDisplayName(&invCopy), inv.UsedAt.In(istLoc()).Format("02 Jan 15:04"))
+			if exp := ciMemberExpiry(&invCopy); exp != nil {
+				line += fmt.Sprintf(" | ⏳ %s", exp.In(istLoc()).Format("02 Jan 2006"))
+			}
 			if inv.Mismatch {
 				line += " ⚠️ dusra user"
 			}
@@ -465,19 +469,288 @@ func ciNotifyAdmins(ctx context.Context, inv *db.CourseInvite, text string) {
 	}
 }
 
+// ciDisplayName — joined user cha human-readable naav (Telegram name / @username / DB user / ID).
+func ciDisplayName(inv *db.CourseInvite) string {
+	if inv == nil {
+		return "unknown"
+	}
+	name := strings.TrimSpace(inv.JoinedName)
+	uname := strings.TrimPrefix(strings.TrimSpace(inv.JoinedUsername), "@")
+	if name == "" && inv.JoinedTG > 0 && db.ColUsers != nil {
+		if us, _ := db.GetUserByTelegramID(inv.JoinedTG); us != nil && strings.TrimSpace(us.FullName) != "" {
+			name = strings.TrimSpace(us.FullName)
+		}
+	}
+	if name != "" {
+		if uname != "" {
+			return fmt.Sprintf("%s (@%s · %d)", name, uname, inv.JoinedTG)
+		}
+		if inv.JoinedTG > 0 {
+			return fmt.Sprintf("%s (%d)", name, inv.JoinedTG)
+		}
+		return name
+	}
+	if uname != "" {
+		if inv.JoinedTG > 0 {
+			return fmt.Sprintf("@%s (%d)", uname, inv.JoinedTG)
+		}
+		return "@" + uname
+	}
+	if inv.JoinedTG > 0 {
+		return strconv.FormatInt(inv.JoinedTG, 10)
+	}
+	return "unknown"
+}
+
+// ciRecordJoin — real-time UpdateChannelParticipant kiva userbot fallback kadun join record karto + admin la notify.
+func ciRecordJoin(ctx context.Context, inv *db.CourseInvite, joinedTG, joinedHash int64, joinedName, joinedUsername string) {
+	if inv == nil || joinedTG <= 0 {
+		return
+	}
+	alreadyRecorded := inv.Status == db.InviteUsed && inv.JoinedTG == joinedTG
+	if joinedHash == 0 && MainBotClient != nil {
+		if p, ok := MainBotClient.PeerStorage.GetInputPeerById(joinedTG).(*tg.InputPeerUser); ok && p != nil {
+			joinedHash = p.AccessHash
+		}
+	}
+	if alreadyRecorded && (inv.JoinedHash != 0 || joinedHash == 0) && (inv.JoinedName != "" || joinedName == "") && (inv.JoinedUsername != "" || joinedUsername == "") {
+		return
+	}
+
+	now := time.Now()
+	usedAt := inv.UsedAt
+	if usedAt.IsZero() {
+		usedAt = now
+	}
+	mismatch := inv.StudentTG > 0 && joinedTG != inv.StudentTG
+	upd := bson.M{
+		"status":    db.InviteUsed,
+		"used_at":   usedAt,
+		"joined_tg": joinedTG,
+		"mismatch":  mismatch,
+		"removed":   false,
+	}
+	if joinedHash != 0 {
+		upd["joined_hash"] = joinedHash
+		inv.JoinedHash = joinedHash
+	}
+	if strings.TrimSpace(joinedName) != "" {
+		upd["joined_name"] = strings.TrimSpace(joinedName)
+		inv.JoinedName = strings.TrimSpace(joinedName)
+	}
+	if strings.TrimSpace(joinedUsername) != "" {
+		upd["joined_username"] = strings.TrimPrefix(strings.TrimSpace(joinedUsername), "@")
+		inv.JoinedUsername = strings.TrimPrefix(strings.TrimSpace(joinedUsername), "@")
+	}
+	if inv.MemberDays > 0 && inv.MemberUntil.IsZero() {
+		until := usedAt.AddDate(0, 0, inv.MemberDays)
+		upd["member_until"] = until
+		inv.MemberUntil = until
+	}
+	inv.Status = db.InviteUsed
+	inv.UsedAt = usedAt
+	inv.JoinedTG = joinedTG
+	inv.Mismatch = mismatch
+	inv.Removed = false
+
+	db.CourseInviteSet(inv.ID, upd)
+
+	if alreadyRecorded {
+		return
+	}
+	who := ciDisplayName(inv)
+	msg := fmt.Sprintf("✅ Link vaparla gela\n📚 %s → %s\n👤 Joined: %s", inv.CourseTtl, inv.ChatTitle, who)
+	if exp := ciMemberExpiry(inv); exp != nil {
+		msg += fmt.Sprintf("\n⏳ Validity: %s paryant", exp.In(istLoc()).Format("02 Jan 2006 15:04"))
+	}
+	if mismatch {
+		msg += fmt.Sprintf("\n⚠️ Ha link %d sathi hota — dusrya user ne vaparla!", inv.StudentTG)
+	}
+	if inv.Source == "admin" || mismatch {
+		ciNotifyAdmins(ctx, inv, msg)
+	}
+}
+
+// ciExtractEntityUser — update entities madhun user cha accessHash, fullName ani username kadhto.
+func ciExtractEntityUser(entities *tg.Entities, userID int64) (accessHash int64, fullName, username string) {
+	if entities == nil || userID <= 0 {
+		return 0, "", ""
+	}
+	if u, ok := entities.Users[userID]; ok && u != nil {
+		accessHash = u.AccessHash
+		fullName = strings.TrimSpace(strings.TrimSpace(u.FirstName) + " " + strings.TrimSpace(u.LastName))
+		username = strings.TrimPrefix(strings.TrimSpace(u.Username), "@")
+	}
+	return accessHash, fullName, username
+}
+
+// handleCourseChatMemberUpdate — Telegram kadun real-time join/leave update pakadto (channel/supergroup/group).
+// Bot la MessagesGetChatInviteImporters (user-only RPC) chalat nahi, tyamule ha handler join tracking cha primary source ahe.
+func handleCourseChatMemberUpdate(ctx *ext.Context, u *ext.Update) error {
+	if u == nil {
+		return dispatcher.ContinueGroups
+	}
+	var (
+		chatID     int64
+		userID     int64
+		inviteLink string
+		isJoin     bool
+		isLeave    bool
+	)
+
+	if cp := u.ChannelParticipant; cp != nil {
+		chatID = normChatID(cp.ChannelID)
+		userID = cp.UserID
+		prevP, hasPrev := cp.GetPrevParticipant()
+		newP, hasNew := cp.GetNewParticipant()
+
+		prevWasOut := !hasPrev
+		if hasPrev {
+			switch prevP.(type) {
+			case *tg.ChannelParticipantLeft, *tg.ChannelParticipantBanned:
+				prevWasOut = true
+			}
+		}
+		newIsOut := !hasNew
+		if hasNew {
+			switch newP.(type) {
+			case *tg.ChannelParticipantLeft, *tg.ChannelParticipantBanned:
+				newIsOut = true
+			}
+		}
+		if prevWasOut && !newIsOut {
+			isJoin = true
+		} else if !prevWasOut && newIsOut {
+			isLeave = true
+		}
+		if invCls, ok := cp.GetInvite(); ok && invCls != nil {
+			if ex, ok := invCls.(*tg.ChatInviteExported); ok && ex != nil {
+				inviteLink = ex.Link
+			}
+		}
+	} else if cp := u.ChatParticipant; cp != nil {
+		chatID = -cp.ChatID
+		userID = cp.UserID
+		_, hasPrev := cp.GetPrevParticipant()
+		_, hasNew := cp.GetNewParticipant()
+		if !hasPrev && hasNew {
+			isJoin = true
+		} else if hasPrev && !hasNew {
+			isLeave = true
+		}
+		if invCls, ok := cp.GetInvite(); ok && invCls != nil {
+			if ex, ok := invCls.(*tg.ChatInviteExported); ok && ex != nil {
+				inviteLink = ex.Link
+			}
+		}
+	} else {
+		return dispatcher.ContinueGroups
+	}
+
+	if userID <= 0 || chatID == 0 {
+		return dispatcher.ContinueGroups
+	}
+
+	if isJoin && inviteLink != "" {
+		accessHash, fullName, username := ciExtractEntityUser(u.Entities, userID)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					utils.Logger.Sugar().Errorw("course join handler panic", "panic", r, "chat", chatID, "user", userID)
+				}
+			}()
+			cctx, cancel := context.WithTimeout(asBaseCtx(), 30*time.Second)
+			defer cancel()
+			inv := db.CourseInviteFindByChatAndLink(chatID, inviteLink)
+			if inv == nil {
+				return
+			}
+			ciRecordJoin(cctx, inv, userID, accessHash, fullName, username)
+		}()
+	} else if isLeave {
+		go func() {
+			db.CourseInviteMarkLeft(chatID, userID)
+		}()
+	}
+	return dispatcher.ContinueGroups
+}
+
+// ciLiveUserbotClients — currently connected userbot clients chi non-blocking snapshot list.
+func ciLiveUserbotClients() []*gotgproto.Client {
+	seen := map[*gotgproto.Client]bool{}
+	var out []*gotgproto.Client
+	if GetLiveUserbotClient != nil {
+		if c := GetLiveUserbotClient(); c != nil {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	userbotClientsMu.Lock()
+	for _, c := range userbotClients {
+		if c != nil && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	userbotClientsMu.Unlock()
+	return out
+}
+
+// ciFindImporterViaUserbot — MessagesGetChatInviteImporters user-only RPC ahe, mhanun live userbot client varun fallback.
+func ciFindImporterViaUserbot(ctx context.Context, chatID int64, link string) (int64, int64, string, string) {
+	for _, cl := range ciLiveUserbotClients() {
+		if cl == nil || cl.PeerStorage == nil {
+			continue
+		}
+		peer := cl.PeerStorage.GetInputPeerById(chatID)
+		if peer == nil || peer.Zero() {
+			continue
+		}
+		list, err := cl.API().MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
+			Peer: peer, Link: link, OffsetUser: &tg.InputUserEmpty{}, Limit: 1,
+		})
+		if err != nil || list == nil || len(list.Importers) == 0 {
+			continue
+		}
+		joined := list.Importers[0].UserID
+		var hash int64
+		var fullName, username string
+		for _, uc := range list.Users {
+			if us, ok := uc.(*tg.User); ok && us.ID == joined {
+				hash = us.AccessHash
+				fullName = strings.TrimSpace(strings.TrimSpace(us.FirstName) + " " + strings.TrimSpace(us.LastName))
+				username = strings.TrimPrefix(strings.TrimSpace(us.Username), "@")
+				break
+			}
+		}
+		if joined > 0 {
+			return joined, hash, fullName, username
+		}
+	}
+	return 0, 0, "", ""
+}
+
 func ciCheckInvites(ctx context.Context) {
 	if MainBotClient == nil {
 		return
 	}
-	for _, inv := range db.CourseInvitesByStatus(db.InviteActive) {
+	for _, inv := range db.CourseInvitesNeedingSync() {
 		inv := inv
 		bc, err := asResolveViaBot(ctx, inv.ChatID)
 		if err != nil {
 			continue
 		}
+		// Repair path: invite adhich "used" ahe pan purvichya BOT_METHOD_INVALID bug mule joined_tg==0 rahila hota.
+		if inv.Status == db.InviteUsed && inv.JoinedTG == 0 {
+			if jid, jhash, jname, juname := ciFindImporterViaUserbot(ctx, inv.ChatID, inv.Link); jid > 0 {
+				ciRecordJoin(ctx, &inv, jid, jhash, jname, juname)
+			}
+			continue
+		}
 		res, err := MainBotClient.API().MessagesGetExportedChatInvite(ctx, &tg.MessagesGetExportedChatInviteRequest{Peer: bc.Peer, Link: inv.Link})
 		if err != nil {
-			if time.Now().After(inv.ExpiresAt) {
+			// Grace window: expire zalyavar 2 min thambunach expired mark kara (in-flight join race talnyasathi).
+			if inv.Status == db.InviteActive && time.Now().After(inv.ExpiresAt.Add(2*time.Minute)) {
 				db.CourseInviteSet(inv.ID, bson.M{"status": db.InviteExpired})
 			}
 			continue
@@ -490,33 +763,19 @@ func ciCheckInvites(ctx context.Context) {
 			continue
 		}
 		if info.Usage > 0 {
-			joined, joinedHash := int64(0), int64(0)
-			if list, e := MainBotClient.API().MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
-				Peer: bc.Peer, Link: inv.Link, OffsetUser: &tg.InputUserEmpty{}, Limit: 1,
-			}); e == nil && list != nil && len(list.Importers) > 0 {
-				joined = list.Importers[0].UserID
-				for _, uc := range list.Users {
-					if us, ok := uc.(*tg.User); ok && us.ID == joined {
-						joinedHash = us.AccessHash
-					}
+			if jid, jhash, jname, juname := ciFindImporterViaUserbot(ctx, inv.ChatID, inv.Link); jid > 0 {
+				ciRecordJoin(ctx, &inv, jid, jhash, jname, juname)
+				continue
+			}
+			// Real-time update ajun ala nasel ani userbot tya channel madhe admin nasel tar status=used save kara
+			// (joined_tg=0 thevlyamule pudhe update/userbot sync alyavar aaplyaaap repair hoil).
+			if inv.Status == db.InviteActive {
+				now := time.Now()
+				upd := bson.M{"status": db.InviteUsed, "used_at": now}
+				if inv.MemberDays > 0 && inv.MemberUntil.IsZero() {
+					upd["member_until"] = now.AddDate(0, 0, inv.MemberDays)
 				}
-			}
-			mismatch := inv.StudentTG > 0 && joined > 0 && joined != inv.StudentTG
-			upd := bson.M{"status": db.InviteUsed, "used_at": time.Now(), "joined_tg": joined, "joined_hash": joinedHash, "mismatch": mismatch}
-			if inv.MemberDays > 0 {
-				upd["member_until"] = time.Now().AddDate(0, 0, inv.MemberDays)
-			}
-			db.CourseInviteSet(inv.ID, upd)
-			who := fmt.Sprintf("%d", joined)
-			if u, e := db.GetUserByTelegramID(joined); e == nil && u != nil {
-				who = fmt.Sprintf("%s (%d)", u.FullName, joined)
-			}
-			msg := fmt.Sprintf("✅ Link vaparla gela\n📚 %s → %s\n👤 Joined: %s", inv.CourseTtl, inv.ChatTitle, who)
-			if mismatch {
-				msg += fmt.Sprintf("\n⚠️ Ha link %d sathi hota — dusrya user ne vaparla!", inv.StudentTG)
-			}
-			if inv.Source == "admin" || mismatch {
-				ciNotifyAdmins(ctx, &inv, msg)
+				db.CourseInviteSet(inv.ID, upd)
 			}
 			continue
 		}
@@ -569,6 +828,7 @@ func init() {
 
 // LoadCourseInvite — commands.Load() reflect ne auto call karto.
 func (m *command) LoadCourseInvite(d dispatcher.Dispatcher) {
+	d.AddHandler(handlers.NewChatMemberUpdated(nil, handleCourseChatMemberUpdate))
 	d.AddHandler(handlers.NewCommand("linkchat", adminOnly(ccEntry(ccLinkMenu, cmdLinkChat))))
 	d.AddHandler(handlers.NewCommand("unlinkchat", adminOnly(cmdUnlinkChat)))
 	d.AddHandler(handlers.NewCommand("invite", adminOnly(ccEntry(ccInviteMenu, cmdInvite))))
@@ -590,9 +850,21 @@ func (m *command) LoadCourseInvite(d dispatcher.Dispatcher) {
 //   nahi tar user cha course Access.ExpiresAt follow (renew zalyavar aaplyaaap vadhto)
 //   source "user" (purchase) ani Access record nasel (revoke zala) => lagech expire
 func ciMemberExpiry(inv *db.CourseInvite) *time.Time {
-	if inv.MemberDays > 0 && !inv.MemberUntil.IsZero() {
-		t := inv.MemberUntil
-		return &t
+	if inv == nil {
+		return nil
+	}
+	if inv.MemberDays > 0 {
+		if !inv.MemberUntil.IsZero() {
+			t := inv.MemberUntil
+			return &t
+		}
+		if !inv.UsedAt.IsZero() {
+			t := inv.UsedAt.AddDate(0, 0, inv.MemberDays)
+			return &t
+		}
+	}
+	if inv.JoinedTG <= 0 || db.ColUsers == nil {
+		return nil
 	}
 	user, _ := db.GetUserByTelegramID(inv.JoinedTG)
 	if user == nil {
@@ -609,20 +881,58 @@ func ciMemberExpiry(inv *db.CourseInvite) *time.Time {
 	return acc.ExpiresAt
 }
 
+// ciIsNotParticipantErr — Telegram error madhe user adhich group/channel madhun baher padla asel ka.
+func ciIsNotParticipantErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToUpper(err.Error())
+	return strings.Contains(s, "USER_NOT_PARTICIPANT") || strings.Contains(s, "PARTICIPANT_ID_INVALID")
+}
+
 // ciKick — chat madhun kadhto (ban + lagech unban => parat navin link ne join shakya).
 func ciKick(ctx context.Context, inv *db.CourseInvite) error {
-	if inv.JoinedHash == 0 {
-		return fmt.Errorf("user access hash nahi")
+	if inv == nil || inv.JoinedTG <= 0 {
+		return fmt.Errorf("user ID nahi")
 	}
 	bc, err := asResolveViaBot(ctx, inv.ChatID)
 	if err != nil {
 		return err
 	}
 	api := MainBotClient.API()
-	part := &tg.InputPeerUser{UserID: inv.JoinedTG, AccessHash: inv.JoinedHash}
+	accessHash := inv.JoinedHash
+	if accessHash == 0 && MainBotClient != nil {
+		if p, ok := MainBotClient.PeerStorage.GetInputPeerById(inv.JoinedTG).(*tg.InputPeerUser); ok && p != nil {
+			accessHash = p.AccessHash
+		}
+	}
+	if accessHash == 0 {
+		// PeerStorage madhe nasel tar ChannelsGetParticipant try kara (hash milto kiva USER_NOT_PARTICIPANT).
+		if partRes, perr := api.ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{
+			Channel:     bc.Input,
+			Participant: &tg.InputPeerUser{UserID: inv.JoinedTG},
+		}); perr == nil && partRes != nil {
+			for _, uc := range partRes.Users {
+				if us, ok := uc.(*tg.User); ok && us.ID == inv.JoinedTG && us.AccessHash != 0 {
+					accessHash = us.AccessHash
+					db.CourseInviteSet(inv.ID, bson.M{"joined_hash": accessHash})
+					break
+				}
+			}
+		} else if ciIsNotParticipantErr(perr) {
+			return nil
+		}
+	}
+	if accessHash == 0 {
+		return fmt.Errorf("user access hash nahi (ID %d)", inv.JoinedTG)
+	}
+	part := &tg.InputPeerUser{UserID: inv.JoinedTG, AccessHash: accessHash}
 	if _, err = api.ChannelsEditBanned(ctx, &tg.ChannelsEditBannedRequest{
 		Channel: bc.Input, Participant: part, BannedRights: tg.ChatBannedRights{ViewMessages: true},
 	}); err != nil {
+		if ciIsNotParticipantErr(err) {
+			return nil
+		}
 		return err
 	}
 	_, _ = api.ChannelsEditBanned(ctx, &tg.ChannelsEditBannedRequest{
@@ -665,7 +975,7 @@ func ciCheckMembers(ctx context.Context) {
 		}
 		db.CourseInviteSet(inv.ID, bson.M{"removed": true, "removed_at": time.Now()})
 		_ = ciSendDM(ctx, inv.JoinedTG, fmt.Sprintf("⌛ %s — tumcha access sampla. Tumhala %s madhun remove kele.\nRenew kelyavar parat join karta yeil.", inv.CourseTtl, inv.ChatTitle), nil)
-		ciNotifyAdmins(ctx, &inv, fmt.Sprintf("🧹 Validity sampli — remove kela\n📚 %s → %s\n👤 %d", inv.CourseTtl, inv.ChatTitle, inv.JoinedTG))
+		ciNotifyAdmins(ctx, &inv, fmt.Sprintf("🧹 Validity sampli — remove kela\n📚 %s → %s\n👤 %s", inv.CourseTtl, inv.ChatTitle, ciDisplayName(&inv)))
 	}
 }
 
@@ -715,10 +1025,7 @@ func cmdMembers(ctx *ext.Context, u *ext.Update) error {
 		if exp := ciMemberExpiry(&inv); exp != nil {
 			val = "⏳ " + exp.In(istLoc()).Format("02 Jan 2006")
 		}
-		name := strconv.FormatInt(inv.JoinedTG, 10)
-		if us, _ := db.GetUserByTelegramID(inv.JoinedTG); us != nil {
-			name = fmt.Sprintf("%s (%d)", us.FullName, inv.JoinedTG)
-		}
+		name := ciDisplayName(&inv)
 		sb.WriteString(fmt.Sprintf("%s\n   📚 %s → %s\n   %s | 🆔 %s\n\n", name, clipRunes(inv.CourseTtl, 22), clipRunes(inv.ChatTitle, 22), val, inv.ID.Hex()))
 	}
 	sb.WriteString("/extendmember <id> <days>\n/removemember <id>")

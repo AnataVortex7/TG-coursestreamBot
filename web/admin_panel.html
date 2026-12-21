@@ -1147,10 +1147,10 @@
 
       <div id="as-live-banner" class="card" style="display:none;padding:16px;margin-bottom:16px;border-left:4px solid #6c63ff;background:#f8f7ff">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <div class="card-title" style="margin:0;color:#4f46e5">⚡ Running AutoSync Live Progress</div>
-          <span style="font-size:11px;color:#6c63ff;font-weight:600">Auto-refreshing every 4s</span>
+          <div class="card-title" style="margin:0;color:#4f46e5">⚡ Running AutoSync Live Progress <span id="as-live-count" style="font-size:12px;font-weight:600;color:#6c63ff"></span></div>
+          <span style="font-size:11px;color:#6c63ff;font-weight:600">Auto-refresh 3s • In-memory (no Telegram API limit)</span>
         </div>
-        <div id="as-live-body" style="margin-top:10px;display:flex;flex-direction:column;gap:10px"></div>
+        <div id="as-live-body" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px"></div>
       </div>
 
       <div class="card" style="padding:18px">
@@ -1247,7 +1247,7 @@
         <div class="card-title">🎟️ Generate Course Invite (/invite)</div>
         <div class="cmd-grid-4">
           <div class="form-row"><label>Course</label><select id="cg-inv-course"></select></div>
-          <div class="form-row"><label>Student TG ID *</label><input type="number" id="cg-inv-tg" placeholder="987654321"/></div>
+          <div class="form-row"><label>Student TG ID (0 = anyone)</label><input type="number" id="cg-inv-tg" placeholder="0 (anyone) or 987654321" value="0"/></div>
           <div class="form-row"><label>Link Expiry (hrs)</label><input type="number" id="cg-inv-hrs" value="24"/></div>
           <div class="form-row"><label>Member Days (0=course)</label><input type="number" id="cg-inv-days" value="0"/></div>
         </div>
@@ -3722,18 +3722,82 @@ async function bcSendCourseRange() {
 }
 
 // ── 2. AutoSync & Backfill ────────────────────────────────────────────────────
+let _asSilentBusy = false;
 function startASAutoRefresh() {
   stopASAutoRefresh();
   asAutoRefreshTimer = setInterval(() => {
     const pg = document.getElementById('page-autosync');
-    if (pg && pg.classList.contains('active')) loadAutoSync(true);
-  }, 4000);
+    if (!document.hidden && pg && pg.classList.contains('active') && !_asSilentBusy) loadAutoSync(true);
+  }, 3000);
 }
 function stopASAutoRefresh() {
   if (asAutoRefreshTimer) { clearInterval(asAutoRefreshTimer); asAutoRefreshTimer = null; }
 }
 
+function asRenderLiveCard(t, compact = false) {
+  const p = t.progress_info;
+  if (!p) {
+    return `<div data-live-task="${esc(t.id)}" style="background:#fff;border:1px solid #e0e7ff;border-radius:8px;padding:10px 12px">
+      <div style="font-weight:700;font-size:13px;color:#4f46e5;margin-bottom:4px">⏳ ${esc(t.name)}</div>
+      <pre style="white-space:pre-wrap;font-size:12px;color:#333;font-family:inherit;margin:0">${esc(t.progress || 'Sync chalu aahe...')}</pre>
+    </div>`;
+  }
+  const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
+  const subPct = Math.max(0, Math.min(100, Number(p.sub_pct || 0)));
+  const isUp = (p.sub || '').includes('Upload');
+  const subColor = isUp ? '#10b981' : '#3b82f6';
+  const speedBadge = p.speed_text
+    ? `<span style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700">⚡ ${esc(p.speed_text)}</span>`
+    : `<span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600">⏳ ${esc(p.mode || 'full')}</span>`;
+  const phaseAlert = p.phase && (/^[⚠️🔄⏳📂]/.test(p.phase))
+    ? `<div style="font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:4px 7px;margin-top:6px">${esc(p.phase)}</div>`
+    : '';
+  const subHtml = p.sub ? `
+    <div style="margin-top:8px;padding-top:7px;border-top:1px dashed #e5e7eb">
+      ${p.cur_desc ? `<div style="font-size:11.5px;color:#1e293b;font-weight:600;word-break:break-word">${esc(p.cur_desc)} <span style="color:#94a3b8;font-weight:400">(#${p.cur_msg_id || ''})</span></div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:#475569;margin-top:4px">
+        <span><b>${esc(p.sub)}</b> ${p.sub_total ? `${subPct}% — ${esc(p.sub_written)} / ${esc(p.sub_total)}` : '…'}</span>
+        <span>${p.speed_text ? `<b style="color:#047857">⚡ ${esc(p.speed_text)}</b>` : ''}${p.sub_eta ? ` · ETA ~${esc(p.sub_eta)}` : ''}</span>
+      </div>
+      <div style="height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:4px">
+        <div style="height:100%;width:${subPct}%;background:${subColor};border-radius:999px;transition:width .3s ease"></div>
+      </div>
+    </div>` : (p.cur_desc ? `<div style="font-size:11.5px;color:#334155;margin-top:6px">🎯 ${esc(p.cur_desc)}</div>` : '');
+
+  const headerHtml = compact ? `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+      <span style="font-size:11.5px;font-weight:700;color:#4f46e5">⚡ Live Progress (${pct}% · ${p.done}/${p.total || '?'})</span>
+      ${speedBadge}
+    </div>` : `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+      <div style="font-weight:700;font-size:13px;color:#4f46e5">⏳ ${esc(t.name)}</div>
+      ${speedBadge}
+    </div>
+    <div style="font-size:11px;color:#64748b;margin-top:2px">
+      🔑 <code>${esc(t.session_key || 'main')}</code>${t.dest_session_key && t.dest_session_key !== t.session_key ? ` → 🎯 <code>${esc(t.dest_session_key === 'bot' ? 'Main Bot' : t.dest_session_key)}</code>` : ''} · ${esc(t.source_title || t.source_id)} → ${esc(t.dest_title || t.dest_id)}
+    </div>`;
+
+  return `<div data-live-task="${esc(t.id)}" style="background:${compact ? '#f8f7ff' : '#fff'};border:1px solid ${compact ? '#ddd6fe' : '#e0e7ff'};border-radius:8px;padding:10px 12px;${compact ? 'margin-top:8px' : ''}">
+    ${headerHtml}
+    <div style="margin-top:7px">
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:#475569">
+        <span><b>Overall:</b> ${pct}% (${p.done}/${p.total}${p.beyond ? ` +${p.beyond}` : ''})</span>
+        <span>🕒 ${esc(p.elapsed || '00:00')}${p.eta ? ` · ETA ~${esc(p.eta)}` : ''}</span>
+      </div>
+      <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:3px">
+        <div style="height:100%;width:${pct}%;background:#6366f1;border-radius:999px;transition:width .3s ease"></div>
+      </div>
+      <div style="font-size:11px;color:#64748b;margin-top:4px">
+        ✅ ${p.copied} copied · ⏭ ${p.skipped} skipped · ❌ ${p.errors} err
+      </div>
+    </div>
+    ${phaseAlert}
+    ${subHtml}
+  </div>`;
+}
+
 async function loadAutoSync(silent = false) {
+  if (silent) _asSilentBusy = true;
   try {
     const list = await cmdApi('/cmd/autosync') || [];
     cachedAutoSyncTasks = list;
@@ -3749,12 +3813,11 @@ async function loadAutoSync(silent = false) {
 
     const liveBanner = document.getElementById('as-live-banner');
     const liveBody = document.getElementById('as-live-body');
+    const liveCount = document.getElementById('as-live-count');
     if (runningList.length > 0 && liveBanner && liveBody) {
       liveBanner.style.display = 'block';
-      liveBody.innerHTML = runningList.map(t => `<div style="background:#fff;border:1px solid #e0e7ff;border-radius:8px;padding:10px 12px">
-        <div style="font-weight:700;font-size:13px;color:#4f46e5;margin-bottom:4px">⏳ ${esc(t.name)}</div>
-        <pre style="white-space:pre-wrap;font-size:12px;color:#333;font-family:inherit;margin:0">${esc(t.progress || 'Sync chalu aahe...')}</pre>
-      </div>`).join('');
+      if (liveCount) liveCount.textContent = `(${runningList.length} active)`;
+      liveBody.innerHTML = runningList.map(t => asRenderLiveCard(t, false)).join('');
     } else if (liveBanner) {
       liveBanner.style.display = 'none';
     }
@@ -3788,6 +3851,7 @@ async function loadAutoSync(silent = false) {
               <span>✏️ Rules: <b>${rulesCount}</b></span>
               ${t.last_run_at ? `<span>⏱ Last: <b>${esc(t.last_run_at)}</b></span>` : ''}
             </div>
+            ${t.running ? asRenderLiveCard(t, true) : ''}
             ${t.last_error ? `<div style="font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:6px 8px;margin-top:6px">${esc(t.last_error)}</div>` : ''}
           </div>
         </div>
@@ -3807,6 +3871,8 @@ async function loadAutoSync(silent = false) {
     if (!silent) toast('AutoSync load failed: ' + e.message, 'error');
     const box = document.getElementById('as-list');
     if (box) box.innerHTML = `<div style="color:#c62828;font-size:13px">❌ ${esc(e.message)}</div>`;
+  } finally {
+    if (silent) _asSilentBusy = false;
   }
 }
 
@@ -4495,20 +4561,67 @@ async function cgCreateInvite() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
+function cgFmtExpiry(iso, memberDays) {
+  if (!iso || iso.startsWith('0001-01-01')) {
+    return memberDays > 0 ? `<span style="color:#92400e">${memberDays}d (starts on join)</span>` : '<span style="color:#64748b">♾️ No expiry</span>';
+  }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '<span style="color:#64748b">♾️ No expiry</span>';
+  const diffMs = d.getTime() - Date.now();
+  const dateStr = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  if (diffMs <= 0) return `<span style="color:#dc2626;font-weight:600">⌛ Expired (${esc(dateStr)})</span>`;
+  const daysLeft = Math.ceil(diffMs / 86400000);
+  const col = daysLeft <= 3 ? '#d97706' : '#15803d';
+  return `<span style="color:${col};font-weight:600">⏳ ${esc(dateStr)}</span> <span style="font-size:11px;color:#64748b">(${daysLeft}d left)</span>`;
+}
+
+function cgFmtJoinedUser(m) {
+  const jtg = m.joined_tg || m.JoinedTG || 0;
+  const jname = (m.joined_name || m.JoinedName || '').trim();
+  const juname = (m.joined_username || m.JoinedUsername || '').replace(/^@/, '').trim();
+  const stg = m.student_tg || m.StudentTG || 0;
+  if (jname || juname || jtg) {
+    let html = jname ? `<b>${esc(jname)}</b>` : (juname ? `<b>@${esc(juname)}</b>` : `<code>${esc(jtg)}</code>`);
+    const meta = [];
+    if (jname && juname) meta.push('@' + juname);
+    if ((jname || juname) && jtg) meta.push(String(jtg));
+    if (meta.length) html += `<div style="font-size:11px;color:#64748b">${esc(meta.join(' · '))}</div>`;
+    return html;
+  }
+  return stg ? `<code>${esc(stg)}</code>` : '<span style="color:#94a3b8">Pending / Unknown</span>';
+}
+
+function cgCopyLink(link) {
+  if (!link) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(link).then(() => toast('Invite link copied')).catch(() => toast('Copy failed', 'error'));
+  } else {
+    toast(link);
+  }
+}
+
 async function cgLoadInvites() {
   try {
     const list = await cmdApi('/cmd/invites') || [];
     const box = document.getElementById('cg-invites-list');
     if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No invites.</div>'; return; }
-    box.innerHTML = `<table class="table"><thead><tr><th>Student TG</th><th>Status</th><th>Link</th><th>Action</th></tr></thead><tbody>` +
-      list.slice(0, 25).map(inv => {
+    const badge = { active: '#2563eb', used: '#16a34a', expired: '#64748b', revoked: '#dc2626' };
+    box.innerHTML = `<table class="table"><thead><tr><th>For / Joined</th><th>Chat / Validity</th><th>Status</th><th>Link</th><th>Action</th></tr></thead><tbody>` +
+      list.slice(0, 30).map(inv => {
         const id = inv.id || inv.ID || inv._id;
-        const st = inv.status || inv.Status;
-        const link = inv.invite_link || inv.InviteLink || '';
+        const st = inv.status || inv.Status || '';
+        const link = inv.link || inv.Link || inv.invite_link || inv.InviteLink || '';
+        const stg = inv.student_tg || inv.StudentTG || 0;
+        const forLabel = stg ? `<code>${esc(stg)}</code>` : '<span style="color:#64748b">Anyone (0)</span>';
+        const joinedHtml = st === 'used' ? `<div style="margin-top:2px">✅ ${cgFmtJoinedUser(inv)}</div>` : '';
+        const days = inv.member_days || inv.MemberDays || 0;
+        const chatTitle = inv.chat_title || inv.ChatTitle || inv.chat_id || inv.ChatID || '-';
+        const col = badge[st] || '#475569';
         return `<tr>
-          <td style="font-size:12px">${esc(inv.student_tg || inv.StudentTG)}</td>
-          <td style="font-size:12px">${esc(st)}</td>
-          <td style="font-size:11px;max-width:160px;overflow:hidden;text-overflow:ellipsis">${link ? `<a href="${esc(link)}" target="_blank" style="color:#2563eb">${esc(link)}</a>` : '-'}</td>
+          <td style="font-size:12px">${forLabel}${joinedHtml}</td>
+          <td style="font-size:12px"><b>${esc(chatTitle)}</b><div style="font-size:11px;margin-top:2px">${cgFmtExpiry(inv.member_until || inv.MemberUntil, days)}</div></td>
+          <td style="font-size:12px"><span style="display:inline-block;padding:2px 8px;border-radius:10px;background:${col}18;color:${col};font-weight:600">${esc(st)}</span></td>
+          <td style="font-size:11px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${link ? `<a href="${esc(link)}" target="_blank" style="color:#2563eb">${esc(link)}</a> <button class="btn btn-sm" style="padding:1px 5px;font-size:10px" onclick="cgCopyLink('${esc(link)}')">📋</button>` : '-'}</td>
           <td>${st === 'active' ? `<button class="btn btn-danger btn-sm" onclick="cmdApi('/cmd/invites/${esc(id)}/revoke',{method:'POST'}).then(()=>{toast('Revoked');cgLoadInvites();}).catch(e=>toast(e.message,'error'))">Revoke</button>` : '-'}</td>
         </tr>`;
       }).join('') + '</tbody></table>';
@@ -4520,12 +4633,16 @@ async function cgLoadMembers() {
     const list = await cmdApi('/cmd/members') || [];
     const box = document.getElementById('cg-members-list');
     if (!list.length) { box.innerHTML = '<div style="color:#888;font-size:12px">No active members.</div>'; return; }
-    box.innerHTML = `<table class="table"><thead><tr><th>Student TG</th><th>Chat</th><th>Actions</th></tr></thead><tbody>` +
-      list.slice(0, 30).map(m => {
+    box.innerHTML = `<table class="table"><thead><tr><th>Joined Member</th><th>Course / Chat</th><th>Expiry</th><th>Actions</th></tr></thead><tbody>` +
+      list.slice(0, 40).map(m => {
         const id = m.id || m.ID || m._id;
+        const courseTitle = m.course_title || m.CourseTtl || '';
+        const chatTitle = m.chat_title || m.ChatTitle || m.chat_id || m.ChatID || '-';
+        const days = m.member_days || m.MemberDays || 0;
         return `<tr>
-          <td style="font-size:12px">${esc(m.student_tg || m.StudentTG)}</td>
-          <td style="font-size:12px">${esc(m.chat_title || m.ChatTitle || m.chat_id || m.ChatID)}</td>
+          <td style="font-size:12px">${cgFmtJoinedUser(m)}</td>
+          <td style="font-size:12px"><b>${esc(chatTitle)}</b>${courseTitle ? `<div style="font-size:11px;color:#64748b">${esc(courseTitle)}</div>` : ''}</td>
+          <td style="font-size:12px">${cgFmtExpiry(m.member_until || m.MemberUntil, days)}</td>
           <td style="display:flex;gap:4px">
             <button class="btn btn-primary btn-sm" onclick="const d=prompt('Extend days:','30');if(d)cmdApi('/cmd/members/${esc(id)}/extend',{method:'POST',body:JSON.stringify({days:parseInt(d,10)})}).then(()=>{toast('Extended');cgLoadMembers();}).catch(e=>toast(e.message,'error'))">+Days</button>
             <button class="btn btn-danger btn-sm" onclick="if(confirm('Remove member?'))cmdApi('/cmd/members/${esc(id)}/remove',{method:'POST'}).then(()=>{toast('Removed');cgLoadMembers();}).catch(e=>toast(e.message,'error'))">Remove</button>

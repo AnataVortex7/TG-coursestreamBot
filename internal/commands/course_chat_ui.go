@@ -59,25 +59,34 @@ var (
 )
 
 type ccAw struct {
+	mode   string // "student" | "days"
 	course string
+	tgID   int64
+	hours  int
 	until  time.Time
 }
 
 func ccSetAwait(admin int64, course string) {
 	ccMu.Lock()
-	ccAwait[admin] = ccAw{course, time.Now().Add(3 * time.Minute)}
+	ccAwait[admin] = ccAw{mode: "student", course: course, until: time.Now().Add(3 * time.Minute)}
 	ccMu.Unlock()
 }
 
-func ccGetAwait(admin int64) (string, bool) {
+func ccSetDaysAwait(admin int64, course string, tgID int64, hours int) {
+	ccMu.Lock()
+	ccAwait[admin] = ccAw{mode: "days", course: course, tgID: tgID, hours: hours, until: time.Now().Add(3 * time.Minute)}
+	ccMu.Unlock()
+}
+
+func ccGetAwait(admin int64) (ccAw, bool) {
 	ccMu.Lock()
 	defer ccMu.Unlock()
 	a, ok := ccAwait[admin]
 	if ok && time.Now().After(a.until) {
 		delete(ccAwait, admin)
-		return "", false
+		return ccAw{}, false
 	}
-	return a.course, ok
+	return a, ok
 }
 
 func ccClearAwait(admin int64) {
@@ -95,7 +104,7 @@ func handleCCText(ctx *ext.Context, u *ext.Update) error {
 	if !isAdminUser(id) {
 		return dispatcher.ContinueGroups
 	}
-	course, ok := ccGetAwait(id)
+	aw, ok := ccGetAwait(id)
 	if !ok {
 		return dispatcher.ContinueGroups
 	}
@@ -104,13 +113,36 @@ func handleCCText(ctx *ext.Context, u *ext.Update) error {
 		ccClearAwait(id)
 		return dispatcher.ContinueGroups
 	}
+	if aw.mode == "days" {
+		days, err := strconv.Atoi(text)
+		if err != nil || days < 0 || days > 3650 {
+			reply(ctx, u, "❌ Valid divas taka (0 = without validity, kiva 1–3650), kiva /cancel:")
+			return dispatcher.EndGroups
+		}
+		ccClearAwait(id)
+		cid, ok := ccHexID(aw.course)
+		if !ok {
+			reply(ctx, u, "❌ Invalid course.")
+			return dispatcher.EndGroups
+		}
+		course, _ := db.GetCourseByID(cid)
+		if course == nil {
+			reply(ctx, u, "❌ Course sapadla nahi.")
+			return dispatcher.EndGroups
+		}
+		cctx, cancel := context.WithTimeout(asBaseCtx(), 90*time.Second)
+		defer cancel()
+		res := ccRunInviteSafe(cctx, course, aw.tgID, aw.hours, days, id)
+		cbShow(ctx, u, res, ccMarkup(cbRow(cbBtn("📋 Invites", "cc:il")), cbRow(cbBtn("🎟 Ajun ek", "cc:iv")), cbBackRow(ccBack)))
+		return dispatcher.EndGroups
+	}
 	tgID, err := strconv.ParseInt(text, 10, 64)
 	if err != nil || tgID < 0 {
 		reply(ctx, u, "❌ Student Telegram ID (number) pathva, kiva /cancel:")
 		return dispatcher.EndGroups
 	}
 	ccClearAwait(id)
-	t, m := ccHoursPage(course, tgID)
+	t, m := ccHoursPage(aw.course, tgID)
 	cbShow(ctx, u, t, m)
 	return dispatcher.EndGroups
 }
@@ -338,8 +370,9 @@ func ccDaysPage(courseHex string, tgID int64, hours int) (string, tg.ReplyMarkup
 	}
 	return "🗓 Group madhe kiti divas rahu dyaycha? Nantar aaplyaaap remove (ban nahi).", ccMarkup(
 		cbRow(b("♾ Without validity", 0)),
-		cbRow(b("30", 30), b("60", 60), b("90", 90)),
-		cbRow(b("180", 180), b("365", 365)),
+		cbRow(b("7", 7), b("15", 15), b("30", 30)),
+		cbRow(b("60", 60), b("90", 90), b("180", 180)),
+		cbRow(b("365", 365), cbBtn("✏️ Custom days", fmt.Sprintf("cc:icd:%s:%d:%d", courseHex, tgID, hours))),
 		cbBackRow(fmt.Sprintf("cc:i2:%s:%d", courseHex, tgID)))
 }
 
@@ -361,7 +394,11 @@ func ccRenderInvites(note string) (string, tg.ReplyMarkupClass) {
 		}
 		sb.WriteString(fmt.Sprintf("%d. %s | %s → %s\n   👤 for: %s", i+1, icon[inv.Status], clipRunes(inv.CourseTtl, 22), clipRunes(inv.ChatTitle, 22), who))
 		if inv.Status == db.InviteUsed {
-			sb.WriteString(fmt.Sprintf("\n   ✅ joined: %d (%s)", inv.JoinedTG, inv.UsedAt.In(istLoc()).Format("02 Jan 15:04")))
+			invCopy := inv
+			sb.WriteString(fmt.Sprintf("\n   ✅ joined: %s (%s)", ciDisplayName(&invCopy), inv.UsedAt.In(istLoc()).Format("02 Jan 15:04")))
+			if exp := ciMemberExpiry(&invCopy); exp != nil {
+				sb.WriteString(fmt.Sprintf(" | ⏳ %s", exp.In(istLoc()).Format("02 Jan 2006")))
+			}
 			if inv.Mismatch {
 				sb.WriteString(" ⚠️ dusra user")
 			}
@@ -389,8 +426,19 @@ func ccInvitesMenu(ctx *ext.Context, u *ext.Update) error {
 const ccMembersPerPage = 8
 
 func ccMemberName(inv *db.CourseInvite) string {
-	if us, _ := db.GetUserByTelegramID(inv.JoinedTG); us != nil && us.FullName != "" {
-		return us.FullName
+	if inv == nil {
+		return "unknown"
+	}
+	if strings.TrimSpace(inv.JoinedName) != "" {
+		return strings.TrimSpace(inv.JoinedName)
+	}
+	if strings.TrimSpace(inv.JoinedUsername) != "" {
+		return "@" + strings.TrimPrefix(strings.TrimSpace(inv.JoinedUsername), "@")
+	}
+	if db.ColUsers != nil {
+		if us, _ := db.GetUserByTelegramID(inv.JoinedTG); us != nil && us.FullName != "" {
+			return us.FullName
+		}
 	}
 	return strconv.FormatInt(inv.JoinedTG, 10)
 }
@@ -572,8 +620,12 @@ func ccRoute(ctx *ext.Context, u *ext.Update, adminID int64, data string) {
 		t, m := ccHoursPage(arg(1), argInt(2))
 		show(t, m)
 	case "i3":
+		ccClearAwait(adminID)
 		t, m := ccDaysPage(arg(1), argInt(2), int(argInt(3)))
 		show(t, m)
+	case "icd":
+		ccSetDaysAwait(adminID, arg(1), argInt(2), int(argInt(3)))
+		show("✏️ Custom validity divas pathva (e.g. 5, 10, 45; 0 = without validity).\n\n(3 min madhe)", ccMarkup(cbBackRow(fmt.Sprintf("cc:i3:%s:%d:%d", arg(1), argInt(2), argInt(3)))))
 	case "i4":
 		cid, ok := ccHexID(arg(1))
 		if !ok {
