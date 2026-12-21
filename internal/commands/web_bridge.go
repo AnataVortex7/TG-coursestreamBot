@@ -179,7 +179,8 @@ type WebAutoSyncItem struct {
 	SourceTitle   string           `json:"source_title"`
 	DestID        int64            `json:"dest_id"`
 	DestTitle     string           `json:"dest_title"`
-	SessionKey    string           `json:"session_key"`
+	SessionKey     string           `json:"session_key"`
+	DestSessionKey string           `json:"dest_session_key,omitempty"`
 	Mode          string           `json:"mode"`
 	MirrorTopics  bool             `json:"mirror_topics"`
 	TopicField    string           `json:"topic_field"`
@@ -254,7 +255,8 @@ func WebListAutoSync() ([]WebAutoSyncItem, error) {
 			SourceTitle:   t.SourceTitle,
 			DestID:        t.DestChat,
 			DestTitle:     t.DestTitle,
-			SessionKey:    t.SessionKey,
+			SessionKey:     t.SessionKey,
+			DestSessionKey: t.DestSessionKey,
 			Mode:          t.Mode,
 			MirrorTopics:  t.MirrorTopics,
 			TopicField:    t.TopicField,
@@ -279,7 +281,7 @@ func WebGetAutoSyncProgress(taskIDHex string) string {
 	return asRenderProgress(taskIDHex, false)
 }
 
-func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, topicField string, topicMaxWords int, mirror bool, rules []db.TopicRule) (*db.AutoSyncTask, string, error) {
+func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, destSessionKey, topicField string, topicMaxWords int, mirror bool, rules []db.TopicRule) (*db.AutoSyncTask, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("Sync %d", srcID)
@@ -297,49 +299,66 @@ func WebCreateAutoSync(name string, srcID, destID int64, timesCSV, sessionKey, t
 	if len(times) == 0 {
 		times = []string{"09:00", "21:00"}
 	}
-	if strings.TrimSpace(sessionKey) == "" {
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
 		sessionKey = "main"
 	}
+	destSessionKey = strings.TrimSpace(destSessionKey)
 	t := &db.AutoSyncTask{
-		Name:          name,
-		SourceChat:    srcID,
-		SourceTitle:   fmt.Sprintf("Chat %d", srcID),
-		DestChat:      destID,
-		DestTitle:     fmt.Sprintf("Chat %d", destID),
-		SessionKey:    strings.TrimSpace(sessionKey),
-		Times:         times,
-		Enabled:       true,
-		OwnerID:       primaryAdminID(),
-		Mode:          "full",
-		MirrorTopics:  mirror,
-		TopicField:    strings.TrimSpace(topicField),
-		TopicMaxWords: topicMaxWords,
-		TopicRules:    cleanTopicRules(rules),
-		CreatedAt:     time.Now(),
+		Name:           name,
+		SourceChat:     srcID,
+		SourceTitle:    fmt.Sprintf("Chat %d", srcID),
+		DestChat:       destID,
+		DestTitle:      fmt.Sprintf("Chat %d", destID),
+		SessionKey:     sessionKey,
+		DestSessionKey: destSessionKey,
+		Times:          times,
+		Enabled:        true,
+		OwnerID:        primaryAdminID(),
+		Mode:           "full",
+		MirrorTopics:   mirror,
+		TopicField:     strings.TrimSpace(topicField),
+		TopicMaxWords:  topicMaxWords,
+		TopicRules:     cleanTopicRules(rules),
+		CreatedAt:      time.Now(),
 	}
-	// Best-effort: account varun real titles + destination FORUM ahe ka te tapasto.
+	// Best-effort: Source title (source userbot) + Destination title/admin/forum (Main Bot + dest userbot fallback).
 	warn := ""
 	func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		cl, err := asClientForKey(ctx, t.SessionKey)
-		if err != nil {
-			warn = "⚠️ Userbot session chalu nahi — chat titles/forum status tapasta ale nahi."
-			return
+		if cl, err := asWebClientForKey(ctx, t.SessionKey); err == nil && cl != nil {
+			if sc, e := asResolveChat(ctx, cl, srcID); e == nil && sc != nil {
+				t.SourceTitle = sc.Title
+			}
 		}
-		if sc, e := asResolveChat(ctx, cl, srcID); e == nil {
-			t.SourceTitle = sc.Title
-		}
-		dc, e := asResolveChat(ctx, cl, destID)
-		if e != nil {
-			warn = "⚠️ Destination chat ya account la sapadla nahi (account tya chat cha member/admin ahe ka?)."
-			return
-		}
-		t.DestTitle = dc.Title
 		wantsTopics := t.TopicField != "" || len(t.TopicRules) > 0 || t.MirrorTopics
-		if wantsTopics && !dc.Forum {
-			warn = "⚠️ Destination FORUM (Topics ON) nahi — topic settings kam karnar nahit. 'Enable Topics' button vapra kiva navin forum group banva."
+		// Destination actual posting Main Bot kadun hote, mhanun pahile Main Bot var check kara.
+		if botC, berr := asDstClient(); berr == nil && botC != nil {
+			if dc, e := asResolveChat(ctx, botC, destID); e == nil && dc != nil {
+				t.DestTitle = dc.Title
+				if dc.BotAdmin || dc.CanPost {
+					db.BotChatPut(dc.ID, dc.Title)
+					if wantsTopics && !dc.Forum {
+						warn = "⚠️ Destination FORUM (Topics ON) nahi — topic settings kam karnar nahit. 'Enable Topics' button vapra kiva navin forum group banva."
+					}
+					return
+				}
+				warn = "⚠️ Main bot la ya destination madhe post/admin permission nahi — '👮 Apply to selected Destination' click karun Main Bot la admin add kara."
+				return
+			}
 		}
+		// Fallback: dest userbot (kiva source userbot) varun title check kara, pan Main Bot admin naslyacha warning dya.
+		checkKey := destSessionKey
+		if checkKey == "" || checkKey == "bot" {
+			checkKey = t.SessionKey
+		}
+		if dcl, err := asWebClientForKey(ctx, checkKey); err == nil && dcl != nil {
+			if dc, e := asResolveChat(ctx, dcl, destID); e == nil && dc != nil {
+				t.DestTitle = dc.Title
+			}
+		}
+		warn = "⚠️ Main bot ya destination madhe admin nahi (kiva bot la chat sapadla nahi) — AutoSync run honyaadhi '👮 Apply to selected Destination' click karun Main Bot la admin add kara."
 	}()
 	if err := db.CreateAutoSyncTask(t); err != nil {
 		return nil, "", err

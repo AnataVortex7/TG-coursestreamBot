@@ -179,9 +179,9 @@ func WebApplyAdminPlan(sessionKey string, chatID int64, plan db.ChatAdminPlan) (
 	if chatID > 0 {
 		chatID = -1000000000000 - chatID
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cl, err := asClientForKey(ctx, sessionKey)
+	cl, err := asWebClientForKey(ctx, sessionKey)
 	if err != nil {
 		return "", fmt.Errorf("Userbot account chalu nahi: %w", err)
 	}
@@ -190,6 +190,8 @@ func WebApplyAdminPlan(sessionKey string, chatID int64, plan db.ChatAdminPlan) (
 		return "", err
 	}
 	oks, warns := ncApplyAdminPlan(ctx, cl.API(), chat, ncCleanPlan(plan))
+	webDlgCache.Delete(sessionKey)
+	webDlgCache.Delete("bot")
 	out := strings.Join(oks, "\n")
 	if len(warns) > 0 {
 		out += "\n⚠️ " + strings.Join(warns, "\n⚠️ ")

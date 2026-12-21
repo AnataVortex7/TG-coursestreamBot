@@ -42,9 +42,17 @@ import (
 // (session "user_<base+n>" mhanun save hoto; real Telegram IDs peksha khup motha, collide hot nahi)
 const asSlotOwnerBase int64 = 7_000_000_000_000
 
+func asInitSem() chan struct{} {
+	n := 4 // ek veli max 4 parallel tasks (veglya userbots var smoothly chalnyasathi)
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("AUTOSYNC_MAX_CONCURRENT"))); err == nil && v >= 1 && v <= 10 {
+		n = v
+	}
+	return make(chan struct{}, n)
+}
+
 var (
-	asRunning sync.Map                // task hex ID -> true (ekach veli ek run)
-	asSem     = make(chan struct{}, 2) // ek veli max 2 tasks
+	asRunning sync.Map      // task hex ID -> true (ekach veli ek run)
+	asSem     = asInitSem() // default max 4 parallel tasks (AUTOSYNC_MAX_CONCURRENT ne badalta yeto)
 	asLog     *zap.Logger
 )
 

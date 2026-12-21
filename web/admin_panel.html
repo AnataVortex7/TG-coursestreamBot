@@ -1042,32 +1042,43 @@
       <div class="cmd-grid-2">
         <div class="card" style="padding:18px;grid-column:1/-1">
           <div class="card-title">➕ Add AutoSync Task (/asadd)</div>
-          <div style="font-size:12px;color:#888;margin-top:4px">Steps: 1) Account → 2) Source → 3) Destination (select kiva navin create) → 4) Topics → 5) Schedule</div>
+          <div style="font-size:12px;color:#888;margin-top:4px">Steps: 1) Source Account → 2) Source → 3) Destination Account &amp; Chat (veglā userbot / Main Bot / navin create) → 4) Topics → 5) Schedule</div>
 
-          <div style="margin-top:14px;font-weight:600;font-size:13px">1️⃣ Userbot Account</div>
-          <div class="form-row" style="margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div></div>
-          <div id="as-dlg-info" style="font-size:12px;color:#666;margin-top:4px"></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:14px">
+            <div style="padding:10px;border:1px solid #eceef4;border-radius:10px;background:#fcfcff">
+              <div style="font-weight:600;font-size:13px">1️⃣ Source Userbot Account</div>
+              <div class="form-row" style="margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="as-sess" value="main" placeholder="main or user_123"/></div></div>
+              <div id="as-dlg-info" style="font-size:12px;color:#666;margin-top:4px"></div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:12px">
-            <div>
-              <div style="font-weight:600;font-size:13px">2️⃣ Source Channel / Group</div>
+              <div style="font-weight:600;font-size:13px;margin-top:10px">2️⃣ Source Channel / Group</div>
               <div class="form-row" style="margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="number" id="as-src" placeholder="-100..."/></div></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button class="btn btn-sm" onclick="asPreviewSource(false)">👁️ Preview Content</button>
+                <button class="btn btn-sm" onclick="asLoadSrcDialogs(true)">🔄 Reload Source</button>
+              </div>
               <div id="as-src-info" style="font-size:12px;color:#666;margin-top:4px"></div>
             </div>
-            <div>
-              <div style="font-weight:600;font-size:13px">3️⃣ Destination Channel / Group</div>
+
+            <div style="padding:10px;border:1px solid #eceef4;border-radius:10px;background:#fcfcff">
+              <div style="font-weight:600;font-size:13px">3️⃣ Destination Account (Userbot / Main Bot)</div>
+              <div class="form-row" style="margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="as-dest-sess" value="main" placeholder="bot, main, or user_123"/></div></div>
+              <div id="as-dest-dlg-info" style="font-size:12px;color:#666;margin-top:4px"></div>
+
+              <div style="font-weight:600;font-size:13px;margin-top:10px">🎯 Destination Channel / Group</div>
               <div class="form-row" style="margin-top:6px"><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="number" id="as-dest" placeholder="-100..."/></div></div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
                 <button class="btn btn-sm" onclick="asToggleCreatePanel()">➕ Create new destination</button>
-                <button class="btn btn-sm" onclick="asLoadDialogs(true)">🔄 Reload list</button>
+                <button class="btn btn-sm" onclick="asLoadDestDialogs(true)">🔄 Reload Dest</button>
               </div>
               <div id="as-dest-info" style="font-size:12px;color:#666;margin-top:6px"></div>
             </div>
           </div>
 
           <div id="as-create-panel" style="display:none;margin-top:12px;padding:12px;border:1.5px dashed #c7c3ff;border-radius:10px;background:#faf9ff">
-            <div style="font-weight:600;font-size:13px">🆕 Navin Destination banva (selected account madhun)</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin-top:8px">
+            <div style="font-weight:600;font-size:13px">🆕 Navin Destination banva (konatya hi Userbot Account madhun)</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px;margin-top:8px">
+              <div class="form-row"><label>Create Using Account</label>
+                <select id="nc-sess"></select></div>
               <div class="form-row"><label>Type</label>
                 <select id="nc-kind" onchange="asNcKindChanged()"><option value="group">👥 Group (Topics sathi)</option><option value="channel">📢 Channel</option></select></div>
               <div class="form-row"><label>Title</label><input type="text" id="nc-title" placeholder="e.g. MPSC Mains 2026"/></div>
@@ -3389,12 +3400,27 @@ let asAutoRefreshTimer = null;
 let cachedAutoSyncTasks = [];
 let cachedUserbots = [];
 
-// Wrapper around api() that ALWAYS parses JSON and throws on HTTP error
+// Wrapper around api() that ALWAYS parses JSON and throws a clean message on HTTP/gateway errors
 async function cmdApi(path, opts = {}) {
   const res = await api(path, opts);
   const text = await res.text();
   let data = null;
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text || ('HTTP ' + res.status) }; }
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const isHtml = ct.includes('text/html') || /^\s*<(?:!doctype|html|head|body)/i.test(text);
+    let msg;
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      msg = 'Server timeout / busy (HTTP ' + res.status + ') — AutoSync download chalu aslyamule kiva gateway timeout mule request fail zali. Thodya velane punha try kara.';
+    } else if (isHtml) {
+      msg = 'Server error (HTTP ' + res.status + ') — kripaya thodya velane punha try kara.';
+    } else {
+      const clean = (text || '').trim().replace(/\s+/g, ' ');
+      msg = clean ? (clean.length > 220 ? clean.slice(0, 220) + '…' : clean) : ('HTTP ' + res.status);
+    }
+    data = { error: msg };
+  }
   if (!res.ok) {
     throw new Error((data && data.error) ? data.error : ('Request failed (' + res.status + ')'));
   }
@@ -3470,7 +3496,10 @@ async function initAllPickers(forceChats) {
 
   const sess = [{ value: 'main', label: 'main (default userbot)' }]
     .concat((cachedUserbots || []).filter(u => u.key !== 'main').map(u => ({ value: u.key, label: `${u.key} — ${u.first_name || u.username || u.phone || ''}` })));
-  attachPicker('as-sess', sess, '-- Userbot session select kara --', '✏️ Session key manually taka…');
+  const destSess = [{ value: 'bot', label: '🤖 Main Bot Admin / Owner Channels & Groups' }].concat(sess);
+  attachPicker('as-sess', sess, '-- Source userbot select kara --', '✏️ Session key manually taka…');
+  attachPicker('as-dest-sess', destSess, '-- Destination account select kara --', '✏️ Session key manually taka…');
+  asFillCreateAccountSelect(sess);
   asWizardHook();
 
   const scopes = [{ value: 'all', label: 'all (saglya AutoSync tasks)' }]
@@ -3747,7 +3776,8 @@ async function loadAutoSync(silent = false) {
               <b>Source:</b> ${esc(t.source_title || t.source_id)} (<code>${esc(t.source_id)}</code>) → <b>Dest:</b> ${esc(t.dest_title || t.dest_id)} (<code>${esc(t.dest_id)}</code>)
             </div>
             <div style="font-size:12px;color:#666;margin-top:4px;display:flex;gap:12px;flex-wrap:wrap">
-              <span>🔑 Session: <code>${esc(t.session_key || 'main')}</code></span>
+              <span>🔑 Source: <code>${esc(t.session_key || 'main')}</code></span>
+              ${t.dest_session_key && t.dest_session_key !== t.session_key ? `<span>🎯 Dest Acct: <code>${esc(t.dest_session_key === 'bot' ? '🤖 Main Bot' : t.dest_session_key)}</code></span>` : ''}
               <span>⚡ Mode: <b>${esc(t.mode || 'full')}</b></span>
               <span>📂 Topics: <b>${t.mirror_topics ? 'Mirror ON' : 'OFF'}</b></span>
               ${(t.topic_rules || []).length ? `<span>🧩 Topic rules: <b>${t.topic_rules.length}</b></span>` : ''}
@@ -3780,65 +3810,275 @@ async function loadAutoSync(silent = false) {
   }
 }
 
-// ═══════════ AutoSync wizard (account → source → destination → topics) ═══════════
-let asDialogs = [];
+// ═══════════ AutoSync wizard (source account → source → dest account → dest → topics) ═══════════
+let asSrcDialogs = [];
+let asDstDialogs = [];
 let asWizardHooked = false;
+let asDestSessTouched = false;
+let asAutoFilledName = '';
 function asDlgLabel(d) { const ic = d.broadcast ? '📢' : (d.forum ? '📂' : '👥'); return `${ic} ${d.title} (${d.id})${d.forum ? ' • Topics ON' : ''}`; }
 function asSessionKey() { return ((document.getElementById('as-sess') || {}).value || 'main').trim() || 'main'; }
+function asDestSessionKey() { return ((document.getElementById('as-dest-sess') || {}).value || asSessionKey()).trim() || asSessionKey(); }
+function asCreateSessionKey() {
+  const el = document.getElementById('nc-sess');
+  if (el && el.value) return el.value.trim();
+  const ds = asDestSessionKey();
+  return ds !== 'bot' ? ds : asSessionKey();
+}
+function asDestManageSessionKey() {
+  const ds = asDestSessionKey();
+  return ds !== 'bot' ? ds : asCreateSessionKey();
+}
+function asFillCreateAccountSelect(sessList) {
+  const sel = document.getElementById('nc-sess');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = (sessList || []).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else asSyncCreateAccount();
+}
+function asSyncCreateAccount() {
+  const sel = document.getElementById('nc-sess');
+  if (!sel) return;
+  const ds = asDestSessionKey();
+  const target = ds !== 'bot' ? ds : asSessionKey();
+  if ([...sel.options].some(o => o.value === target)) sel.value = target;
+}
 
 function asWizardHook() {
   const pg = document.getElementById('page-autosync');
   if (!pg || !pg.classList.contains('active')) return; // fakt AutoSync page var
-  if (asWizardHooked) { asFillDialogPickers(); return; }
+  if (asWizardHooked) { asFillSrcPicker(); asFillDstPicker(); return; }
   const sel = document.getElementById('as-sess__pick');
   const inp = document.getElementById('as-sess');
-  if (!sel || !inp) return;
+  const dsel = document.getElementById('as-dest-sess__pick');
+  const dinp = document.getElementById('as-dest-sess');
+  if (!sel || !inp || !dsel || !dinp) return;
   asWizardHooked = true;
-  sel.addEventListener('change', () => { if (sel.value !== MANUAL_OPT) asLoadDialogs(); });
-  inp.addEventListener('change', () => asLoadDialogs());
+  const onSrcSessChange = () => {
+    const srcSess = asSessionKey();
+    if (!asDestSessTouched) {
+      dinp.value = srcSess;
+      if ([...dsel.options].some(o => o.value === srcSess)) dsel.value = srcSess;
+      asSyncCreateAccount();
+    }
+    asLoadSrcDialogs(false);
+  };
+  const onDstSessChange = () => {
+    asDestSessTouched = true;
+    asSyncCreateAccount();
+    asLoadDestDialogs(false);
+  };
+  sel.addEventListener('change', () => { if (sel.value !== MANUAL_OPT) onSrcSessChange(); });
+  inp.addEventListener('change', onSrcSessChange);
+  dsel.addEventListener('change', () => { if (dsel.value !== MANUAL_OPT) onDstSessChange(); });
+  dinp.addEventListener('change', onDstSessChange);
   asNcKindChanged();
   asLoadPlan();
-  asLoadDialogs();
+  asLoadSrcDialogs(false);
 }
 
+let _asSrcDlgReqSeq = 0;
+let _asDstDlgReqSeq = 0;
 async function asLoadDialogs(force) {
+  await asLoadSrcDialogs(force);
+  if (asDestSessionKey() !== asSessionKey()) await asLoadDestDialogs(force);
+}
+async function asLoadSrcDialogs(force) {
+  const reqId = ++_asSrcDlgReqSeq;
+  const sess = asSessionKey();
   const info = document.getElementById('as-dlg-info');
-  if (info) info.textContent = '⏳ Account che channels/groups load hot aahet...';
+  if (info) info.textContent = '⏳ Source account che channels/groups load hot aahet...';
   try {
-    asDialogs = await cmdApi('/cmd/dialogs?session=' + encodeURIComponent(asSessionKey()) + (force ? '&refresh=1' : '')) || [];
-    if (info) info.innerHTML = `✅ <b>${asDialogs.length}</b> channels/groups sapadle (account: <code>${esc(asSessionKey())}</code>)`;
-  } catch (e) { asDialogs = []; if (info) info.innerHTML = '❌ ' + esc(e.message); }
-  asFillDialogPickers();
+    const list = await cmdApi('/cmd/dialogs?session=' + encodeURIComponent(sess) + (force ? '&refresh=1' : '')) || [];
+    if (reqId !== _asSrcDlgReqSeq) return;
+    asSrcDialogs = list;
+    if (info) info.innerHTML = `✅ <b>${asSrcDialogs.length}</b> chats (<code>${esc(sess)}</code>)`;
+    if (asDestSessionKey() === sess) {
+      asDstDialogs = list;
+      const dinfo = document.getElementById('as-dest-dlg-info');
+      if (dinfo) dinfo.innerHTML = `✅ <b>${asDstDialogs.filter(d => d.can_post).length}</b> postable chats (<code>${esc(sess)}</code>)`;
+      asFillDstPicker();
+    }
+  } catch (e) {
+    if (reqId !== _asSrcDlgReqSeq) return;
+    asSrcDialogs = [];
+    if (info) info.innerHTML = `❌ ${esc(e.message)} <button type="button" class="btn btn-sm" style="margin-left:6px;padding:2px 8px;font-size:11px" onclick="asLoadSrcDialogs(true)">🔄 Retry</button>`;
+  }
+  asFillSrcPicker();
   asUpdateChatInfo();
 }
 
-function asFillDialogPickers() {
-  const all = asDialogs.map(d => ({ value: String(d.id), label: asDlgLabel(d) }));
-  const dst = asDialogs.filter(d => d.can_post).map(d => ({ value: String(d.id), label: asDlgLabel(d) }));
-  attachPicker('as-src', all, '-- Source channel/group select kara --', '✏️ Chat ID manually taka…');
-  attachPicker('as-dest', dst, '-- Destination select kara --', '✏️ Chat ID manually taka…');
-  ['as-src', 'as-dest'].forEach(id => {
-    const sel = document.getElementById(id + '__pick'), inp = document.getElementById(id);
-    if (sel && !sel.dataset.hooked) { sel.dataset.hooked = '1'; sel.addEventListener('change', () => setTimeout(asUpdateChatInfo, 0)); }
-    if (inp && !inp.dataset.hooked) { inp.dataset.hooked = '1'; inp.addEventListener('input', asUpdateChatInfo); }
-  });
+async function asLoadDestDialogs(force) {
+  const reqId = ++_asDstDlgReqSeq;
+  const sess = asDestSessionKey();
+  const info = document.getElementById('as-dest-dlg-info');
+  if (!force && sess === asSessionKey() && asSrcDialogs.length > 0) {
+    asDstDialogs = asSrcDialogs;
+    if (info) info.innerHTML = `✅ <b>${asDstDialogs.filter(d => d.can_post).length}</b> postable chats (<code>${esc(sess)}</code>)`;
+    asFillDstPicker();
+    asUpdateChatInfo();
+    return;
+  }
+  if (info) info.textContent = sess === 'bot' ? '⏳ Main Bot admin/owner chats load hot aahet...' : '⏳ Destination account che chats load hot aahet...';
+  try {
+    const list = await cmdApi('/cmd/dialogs?session=' + encodeURIComponent(sess) + (force ? '&refresh=1' : '')) || [];
+    if (reqId !== _asDstDlgReqSeq) return;
+    asDstDialogs = list;
+    const postable = sess === 'bot' ? asDstDialogs.length : asDstDialogs.filter(d => d.can_post).length;
+    const lbl = sess === 'bot' ? '🤖 Main Bot' : sess;
+    if (info) info.innerHTML = `✅ <b>${postable}</b> destination chats (<code>${esc(lbl)}</code>)`;
+  } catch (e) {
+    if (reqId !== _asDstDlgReqSeq) return;
+    asDstDialogs = [];
+    if (info) info.innerHTML = `❌ ${esc(e.message)} <button type="button" class="btn btn-sm" style="margin-left:6px;padding:2px 8px;font-size:11px" onclick="asLoadDestDialogs(true)">🔄 Retry</button>`;
+  }
+  asFillDstPicker();
+  asUpdateChatInfo();
 }
 
-function asFindDialog(id) { id = parseInt(id || '0', 10); if (!id) return null; if (id > 0) id = -1000000000000 - id; return asDialogs.find(d => d.id === id) || null; }
+function asFillSrcPicker() {
+  const all = asSrcDialogs.map(d => ({ value: String(d.id), label: asDlgLabel(d) }));
+  attachPicker('as-src', all, '-- Source channel/group select kara --', '✏️ Chat ID manually taka…');
+  const sel = document.getElementById('as-src__pick'), inp = document.getElementById('as-src');
+  if (sel && !sel.dataset.hooked) { sel.dataset.hooked = '1'; sel.addEventListener('change', () => setTimeout(() => { asAutoFillTaskName(); asUpdateChatInfo(); }, 0)); }
+  if (inp && !inp.dataset.hooked) { inp.dataset.hooked = '1'; inp.addEventListener('input', () => { asAutoFillTaskName(); asUpdateChatInfo(); }); }
+}
+
+function asFillDstPicker() {
+  const sess = asDestSessionKey();
+  const base = sess === 'bot' ? asDstDialogs : asDstDialogs.filter(d => d.can_post);
+  const dst = base.map(d => ({ value: String(d.id), label: asDlgLabel(d) }));
+  attachPicker('as-dest', dst, '-- Destination select kara --', '✏️ Chat ID manually taka…');
+  const sel = document.getElementById('as-dest__pick'), inp = document.getElementById('as-dest');
+  if (sel && !sel.dataset.hooked) { sel.dataset.hooked = '1'; sel.addEventListener('change', () => setTimeout(asUpdateChatInfo, 0)); }
+  if (inp && !inp.dataset.hooked) { inp.dataset.hooked = '1'; inp.addEventListener('input', asUpdateChatInfo); }
+}
+
+let _asPreviewMsgs = [];
+function asUsePreviewCaption(idx) {
+  const m = _asPreviewMsgs[idx];
+  if (!m) return;
+  const box = document.getElementById('as-cap-test');
+  if (box) {
+    box.value = m.full_text || m.text || '';
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  const ov = document.getElementById('as-preview-modal');
+  if (ov) ov.remove();
+  asTestTopic();
+}
+
+async function asPreviewSource(force) {
+  const sess = asSessionKey();
+  const chatId = parseInt(document.getElementById('as-src')?.value || '0', 10);
+  if (!chatId) { toast('Aadhi Source channel/group select kara', 'error'); return; }
+  let ov = document.getElementById('as-preview-modal');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'as-preview-modal';
+    ov.className = 'modal-overlay open';
+    ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = `<div class="modal" style="max-width:640px;max-height:88vh;overflow:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div class="modal-title" style="margin:0">👁️ Source Content Preview</div>
+      <button class="btn btn-sm" onclick="document.getElementById('as-preview-modal')?.remove()">✕</button>
+    </div>
+    <div style="padding:18px 4px;font-size:13px;color:#555">⏳ Lightweight metadata load hot aahe (zero media download)...</div>
+  </div>`;
+  try {
+    const d = await cmdApi('/cmd/chat-preview?session=' + encodeURIComponent(sess) + '&chat_id=' + encodeURIComponent(chatId) + '&limit=12' + (force ? '&refresh=1' : ''));
+    _asPreviewMsgs = d.messages || [];
+    const kind = d.broadcast ? '📢 Channel' : (d.forum ? '📂 Forum Group' : '👥 Group');
+    const topicsHtml = (d.topics && d.topics.length)
+      ? `<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;color:#666;font-weight:600">Topics:</span>${d.topics.map(t => `<span style="font-size:11px;background:#eef2ff;color:#4338ca;padding:2px 7px;border-radius:999px">${esc(t)}</span>`).join('')}</div>`
+      : '';
+    const rows = _asPreviewMsgs.length
+      ? _asPreviewMsgs.map((m, idx) => {
+          const meta = [m.type, m.size, m.duration].filter(Boolean).join(' • ');
+          const fname = m.file_name ? `<div style="font-size:12px;font-weight:600;color:#1e293b;margin-top:3px;word-break:break-word">📄 ${esc(m.file_name)}</div>` : '';
+          const txt = m.text ? `<div style="font-size:12px;color:#334155;white-space:pre-wrap;word-break:break-word;margin-top:4px;background:#f8fafc;padding:6px 8px;border-radius:6px">${esc(m.text)}</div>` : '';
+          const testBtn = (m.full_text || m.text) ? `<button type="button" class="btn btn-sm" style="padding:2px 7px;font-size:11px" onclick="asUsePreviewCaption(${idx})">🧪 Test Topic</button>` : '';
+          return `<div style="border:1px solid #e5e7eb;border-radius:8px;padding:9px 10px;margin-top:8px;background:#fff">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:#64748b">
+              <span><b>#${m.id}</b> · ${esc(m.date)} · <span style="color:#4f46e5;font-weight:600">${esc(meta)}</span></span>
+              ${testBtn}
+            </div>${fname}${txt}</div>`;
+        }).join('')
+      : '<div style="font-size:13px;color:#666;padding:12px 0">Ya chat madhe kahi messages sapadle nahit.</div>';
+    ov.innerHTML = `<div class="modal" style="max-width:640px;max-height:88vh;overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <div class="modal-title" style="margin:0">👁️ ${esc(d.title || ('Chat ' + d.id))}</div>
+          <div style="font-size:12px;color:#666;margin-top:2px">${kind} · <code>${esc(d.id)}</code> · <b>${d.total_count || _asPreviewMsgs.length}</b> total msgs ${d.cached ? '· ⚡ cached' : ''}</div>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm" onclick="asPreviewSource(true)">🔄 Refresh</button>
+          <button class="btn btn-sm" onclick="document.getElementById('as-preview-modal')?.remove()">✕</button>
+        </div>
+      </div>
+      ${topicsHtml}
+      <div style="font-size:11px;color:#64748b;margin-top:8px">Latest ${_asPreviewMsgs.length} messages (metadata only — zero media download, no RAM/CPU load):</div>
+      <div>${rows}</div>
+    </div>`;
+  } catch (e) {
+    ov.innerHTML = `<div class="modal" style="max-width:520px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div class="modal-title" style="margin:0">👁️ Source Content Preview</div>
+        <button class="btn btn-sm" onclick="document.getElementById('as-preview-modal')?.remove()">✕</button>
+      </div>
+      <div style="color:#c62828;font-size:13px;margin-top:10px">❌ ${esc(e.message)}</div>
+      <div style="margin-top:12px;display:flex;gap:6px;justify-content:flex-end">
+        <button class="btn btn-sm" onclick="asPreviewSource(true)">🔄 Retry</button>
+        <button class="btn btn-sm" onclick="document.getElementById('as-preview-modal')?.remove()">Close</button>
+      </div>
+    </div>`;
+  }
+}
+
+function asAutoFillTaskName() {
+  const s = asFindDialog(document.getElementById('as-src')?.value, asSrcDialogs);
+  const nameInp = document.getElementById('as-name');
+  if (s && nameInp && (!nameInp.value.trim() || nameInp.value.trim() === asAutoFilledName)) {
+    nameInp.value = s.title;
+    asAutoFilledName = s.title;
+  }
+}
+
+function asFindDialog(id, list) {
+  id = parseInt(id || '0', 10);
+  if (!id) return null;
+  if (id > 0) id = -1000000000000 - id;
+  return (list || asSrcDialogs).find(d => d.id === id) || null;
+}
 
 function asUpdateChatInfo() {
-  const s = asFindDialog(document.getElementById('as-src')?.value);
-  const d = asFindDialog(document.getElementById('as-dest')?.value);
+  const s = asFindDialog(document.getElementById('as-src')?.value, asSrcDialogs);
+  const d = asFindDialog(document.getElementById('as-dest')?.value, asDstDialogs);
+  const ds = asDestSessionKey();
   const si = document.getElementById('as-src-info'), di = document.getElementById('as-dest-info');
   if (si) si.innerHTML = !s ? '' : (s.forum ? '📂 Source Forum — topics mirror karta yetil' : (s.broadcast ? '📢 Channel' : '👥 Group (Topics nahit)'));
   if (!di) return;
   if (!d) { di.innerHTML = 'ℹ️ Destination select kara kiva navin create kara.'; return; }
-  if (d.forum) di.innerHTML = '📂 <b style="color:#2e7d32">Topics ON</b> — topic rules/caption word kam karnar.';
-  else if (d.broadcast) di.innerHTML = '📢 Channel — Topics channel madhe nasatat (topic settings kam karnar nahit).';
-  else di.innerHTML = '👥 Group — <b style="color:#c62828">Topics OFF</b>. <button class="btn btn-sm" onclick="asEnableForum()">📂 Enable Topics</button>';
+  const adminBtn = ds !== 'bot' ? ' <button type="button" class="btn btn-sm" style="margin-left:4px;padding:2px 8px;font-size:11px" onclick="asApplyPlanToDest()">👮 Add Main Bot Admin</button>' : '';
+  if (d.forum) di.innerHTML = '📂 <b style="color:#2e7d32">Topics ON</b> — topic rules/caption word kam karnar.' + adminBtn;
+  else if (d.broadcast) di.innerHTML = '📢 Channel — Topics channel madhe nasatat (topic settings kam karnar nahit).' + adminBtn;
+  else di.innerHTML = '👥 Group — <b style="color:#c62828">Topics OFF</b>. <button type="button" class="btn btn-sm" onclick="asEnableForum()">📂 Enable Topics</button>' + adminBtn;
 }
 
-function asToggleCreatePanel() { const p = document.getElementById('as-create-panel'); p.style.display = p.style.display === 'none' ? '' : 'none'; }
+function asToggleCreatePanel() {
+  const p = document.getElementById('as-create-panel');
+  const opening = p.style.display === 'none';
+  p.style.display = opening ? '' : 'none';
+  if (opening) {
+    asSyncCreateAccount();
+    const tInp = document.getElementById('nc-title');
+    const s = asFindDialog(document.getElementById('as-src')?.value, asSrcDialogs);
+    if (tInp && !tInp.value.trim() && s && s.title) tInp.value = s.title;
+  }
+}
 function asNcKindChanged() {
   const g = document.getElementById('nc-kind').value === 'group';
   document.getElementById('nc-forum-wrap').style.display = g ? '' : 'none';
@@ -3846,8 +4086,9 @@ function asNcKindChanged() {
 }
 async function asCreateChat() {
   const btn = document.getElementById('nc-create-btn');
+  const creatorSess = asCreateSessionKey();
   const body = {
-    session_key: asSessionKey(),
+    session_key: creatorSess,
     title: document.getElementById('nc-title').value.trim(),
     kind: document.getElementById('nc-kind').value,
     forum: document.getElementById('nc-forum').checked,
@@ -3860,10 +4101,16 @@ async function asCreateChat() {
   btn.disabled = true; btn.textContent = '⏳ Creating...';
   try {
     const r = await cmdApi('/cmd/newchat-wizard', { method: 'POST', body: JSON.stringify(body) });
-    toast('Chat tayar zala ✅');
-    await asLoadDialogs(true);
+    toast('Chat tayar zala ✅ (' + creatorSess + ')');
+    // Destination account la creator account var set kara mhanje navin chat lagech dropdown madhe select hoil
+    asDestSessTouched = true;
+    const dinp = document.getElementById('as-dest-sess');
+    const dsel = document.getElementById('as-dest-sess__pick');
+    if (dinp) dinp.value = creatorSess;
+    if (dsel && [...dsel.options].some(o => o.value === creatorSess)) dsel.value = creatorSess;
+    await asLoadDestDialogs(true);
     document.getElementById('as-dest').value = r.chat.id;
-    asFillDialogPickers(); asUpdateChatInfo();
+    asFillDstPicker(); asUpdateChatInfo();
     document.getElementById('as-create-panel').style.display = 'none';
     document.getElementById('nc-title').value = '';
     if (r.summary && /⚠️/.test(r.summary)) alert(r.summary);
@@ -3933,16 +4180,25 @@ async function asSavePlan() {
 async function asApplyPlanToDest() {
   const id = parseInt(document.getElementById('as-dest').value || '0', 10);
   const plan = asReadPlan();
+  const mgrSess = asDestManageSessionKey();
   if (!id || !plan) { toast('Aadhi Destination select kara', 'error'); return; }
-  if (!confirm('Ya plan pramane selected destination madhe admins add karayche?')) return;
-  try { const r = await cmdApi('/cmd/addadmins', { method: 'POST', body: JSON.stringify({ session_key: asSessionKey(), chat_id: id, plan }) }); alert(r.summary || 'Done'); } catch (e) { toast(e.message, 'error'); }
+  if (!confirm(`Account "${mgrSess}" kadun selected destination madhe admins (Main Bot / workers) add karayche?`)) return;
+  try {
+    const r = await cmdApi('/cmd/addadmins', { method: 'POST', body: JSON.stringify({ session_key: mgrSess, chat_id: id, plan }) });
+    alert(r.summary || 'Done');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 async function asEnableForum() {
   const id = parseInt(document.getElementById('as-dest').value || '0', 10);
+  const mgrSess = asDestManageSessionKey();
   if (!id) return;
-  if (!confirm('Ya group madhe Topics (Forum) ON karayche?')) return;
-  try { await cmdApi('/cmd/enableforum', { method: 'POST', body: JSON.stringify({ session_key: asSessionKey(), chat_id: id }) }); toast('Topics ON zale ✅'); await asLoadDialogs(true); } catch (e) { toast(e.message, 'error'); }
+  if (!confirm(`Account "${mgrSess}" kadun ya group madhe Topics (Forum) ON karayche?`)) return;
+  try {
+    await cmdApi('/cmd/enableforum', { method: 'POST', body: JSON.stringify({ session_key: mgrSess, chat_id: id }) });
+    toast('Topics ON zale ✅');
+    await asLoadDestDialogs(true);
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 function asRuleRowHtml(m, t) {
@@ -3979,7 +4235,8 @@ async function asCreateTask() {
     source_id: parseInt(document.getElementById('as-src').value || '0', 10),
     dest_id: parseInt(document.getElementById('as-dest').value || '0', 10),
     times: document.getElementById('as-times').value.trim(),
-    session_key: document.getElementById('as-sess').value.trim(),
+    session_key: asSessionKey(),
+    dest_session_key: asDestSessionKey(),
     mirror_topics: document.getElementById('as-mirror').checked,
     topic_field: (document.getElementById('as-tfield')?.value || '').trim(),
     topic_max_words: parseInt(document.getElementById('as-twords')?.value || '0', 10) || 0,

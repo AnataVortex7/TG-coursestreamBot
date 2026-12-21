@@ -28,7 +28,8 @@ type AutoSyncTask struct {
 	ID           primitive.ObjectID `bson:"_id,omitempty"`
 	Name         string             `bson:"name"`
 	Enabled      bool               `bson:"enabled"`
-	SessionKey   string             `bson:"session_key"` // userbot_session doc key ("main" / "user_<id>")
+	SessionKey     string             `bson:"session_key"`                // source userbot session key ("main" / "user_<id>")
+	DestSessionKey string             `bson:"dest_session_key,omitempty"` // destination account ("bot" / "main" / "user_<id>")
 	OwnerID      int64              `bson:"owner_id"`    // task banvnara admin
 	SourceChat   int64              `bson:"source_chat"` // Bot-API style (-100xxxxxxxxxx)
 	SourceTitle  string             `bson:"source_title"`

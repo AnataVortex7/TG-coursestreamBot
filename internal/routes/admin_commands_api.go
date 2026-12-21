@@ -60,6 +60,7 @@ func registerAdminCommandsAPI(api *gin.RouterGroup) {
 	cmd.POST("/setdlimit", cmdSetDailyLimit)
 	cmd.POST("/copychannel", cmdCopyChannelAPI)
 	cmd.GET("/dialogs", cmdDialogsAPI)
+	cmd.GET("/chat-preview", cmdChatPreviewAPI)
 	cmd.POST("/newchat-wizard", cmdNewChatAPI)
 	cmd.GET("/adminplan", func(c *gin.Context) { c.JSON(http.StatusOK, commands.WebGetAdminPlan()) })
 	cmd.PUT("/adminplan", cmdSaveAdminPlanAPI)
@@ -314,18 +315,19 @@ func cmdCreateAutoSync(c *gin.Context) {
 		Name          string `json:"name"`
 		SourceID      int64  `json:"source_id"`
 		DestID        int64  `json:"dest_id"`
-		Times         string `json:"times"`
-		SessionKey    string `json:"session_key"`
-		TopicField    string `json:"topic_field"`
-		TopicMaxWords int    `json:"topic_max_words"`
-		MirrorTopics  bool   `json:"mirror_topics"`
-		TopicRules    []db.TopicRule `json:"topic_rules"`
+		Times          string         `json:"times"`
+		SessionKey     string         `json:"session_key"`
+		DestSessionKey string         `json:"dest_session_key"`
+		TopicField     string         `json:"topic_field"`
+		TopicMaxWords  int            `json:"topic_max_words"`
+		MirrorTopics   bool           `json:"mirror_topics"`
+		TopicRules     []db.TopicRule `json:"topic_rules"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid JSON"})
 		return
 	}
-	t, warn, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.TopicField, req.TopicMaxWords, req.MirrorTopics, req.TopicRules)
+	t, warn, err := commands.WebCreateAutoSync(req.Name, req.SourceID, req.DestID, req.Times, req.SessionKey, req.DestSessionKey, req.TopicField, req.TopicMaxWords, req.MirrorTopics, req.TopicRules)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -970,12 +972,28 @@ func cmdChatOptions(c *gin.Context) {
 
 // GET /api/admin/cmd/dialogs?session=main&refresh=1 — account che channels/groups
 func cmdDialogsAPI(c *gin.Context) {
-	list, err := commands.WebListDialogs(c.Query("session"), c.Query("refresh") == "1")
+	list, err := commands.WebListDialogsCtx(c.Request.Context(), c.Query("session"), c.Query("refresh") == "1")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, list)
+}
+
+// GET /api/admin/cmd/chat-preview?session=main&chat_id=-100...&limit=12&refresh=1 — zero-download metadata preview
+func cmdChatPreviewAPI(c *gin.Context) {
+	chatID, err := strconv.ParseInt(strings.TrimSpace(c.Query("chat_id")), 10, 64)
+	if err != nil || chatID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Valid chat_id select kara"})
+		return
+	}
+	limit, _ := strconv.Atoi(strings.TrimSpace(c.Query("limit")))
+	prev, err := commands.WebPreviewChat(c.Request.Context(), c.Query("session"), chatID, limit, c.Query("refresh") == "1")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, prev)
 }
 
 // POST /api/admin/cmd/newchat-wizard — navin channel/group (forum option)
