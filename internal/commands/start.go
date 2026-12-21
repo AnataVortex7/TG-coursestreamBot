@@ -479,13 +479,14 @@ func processTelegramLoginToken(ctx *ext.Context, u *ext.Update, chatID int64, to
 		return dispatcher.EndGroups
 	}
 
-	if siteUser.TelegramID != 0 && siteUser.TelegramID != chatID {
+	realTGID := siteUser.RealTelegramID()
+	if realTGID != 0 && realTGID != chatID {
 		// One user ↔ one Telegram ID — दुसऱ्याच telegram वरून हा link वापरता येणार नाही.
 		reply(ctx, u, "❌ हा website account आधीच दुसऱ्या Telegram account शी link आहे.")
 		return dispatcher.EndGroups
 	}
 
-	if siteUser.TelegramID == 0 {
+	if realTGID == 0 {
 		// [SECURITY] Never bind a Telegram ID to a website account from a deep-link
 		// token alone: the token is given to anyone who types the account's
 		// mobile/email on the website, so this was an account-takeover path.

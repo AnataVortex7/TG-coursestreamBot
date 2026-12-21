@@ -44,8 +44,12 @@ func (e *allRoutes) LoadWeb(r *Route) {
 	// POST /login/password       → alternate login (Telegram OTP न मिळाल्यास fallback)
 	r.Engine.POST("/login/password", auth.DoPasswordLogin)
 
-	// GET /login/magic?token=... → 1-click Telegram /weblogin link
+	// GET /login/magic?token=... → preview-safe auto-POST page; POST /login/magic consumes token
 	r.Engine.GET("/login/magic", auth.MagicLoginHandler)
+	r.Engine.POST("/login/magic", auth.MagicLoginConsumeHandler)
+
+	// POST /login/tg/deeplink    → instant clickable Telegram deep-link for any mobile/email on login page
+	r.Engine.POST("/login/tg/deeplink", auth.GetTGDeepLinkHandler)
 
 	// POST /login/tg/poll        → background auto-login check after /start totp_<token>
 	r.Engine.POST("/login/tg/poll", auth.PollTGLoginHandler)

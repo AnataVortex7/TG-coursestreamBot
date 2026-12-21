@@ -273,6 +273,16 @@
         <input id="otp-email" type="text" placeholder="9876543210 or you@example.com" autocomplete="username" autofocus />
       </div>
       <button id="btn-send-otp" class="btn-primary" onclick="sendOTP(false, 'telegram')">Send Telegram OTP →</button>
+
+      <!-- Instant clickable Telegram Deep-Link right below mobile input (ALL users) -->
+      <div id="inline-tg-deeplink-box" style="display:none;margin-top:0.65rem;padding:0.75rem;border-radius:10px;background:rgba(108,99,255,0.10);border:1px solid rgba(108,99,255,0.35);">
+        <a id="inline-tg-deeplink-btn" class="btn-primary" style="display:block;text-align:center;text-decoration:none;background:#229ED9;" href="#" target="_blank" rel="noopener">🤖 Open Telegram Bot — Instant Login / Get OTP →</a>
+        <div id="inline-tg-poll-status" style="margin-top:0.45rem;font-size:0.75rem;color:var(--muted);text-align:center;">
+          <span class="spinner" style="width:11px;height:11px;border-width:2px;border-color:rgba(108,99,255,0.3);border-top-color:var(--accent);"></span>
+          <span id="inline-tg-poll-text">Telegram मध्ये Start दाबताच आपोआप login होईल (किंवा OTP येईल)</span>
+        </div>
+      </div>
+
       <button id="btn-send-email-otp" class="btn-primary" style="margin-top:0.55rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'email')">📧 Send OTP to Email instead</button>
       <p style="font-size:0.75rem;color:var(--muted);margin-top:0.7rem;text-align:center;line-height:1.45;">
         Telegram OTP येत नसेल तर bot मध्ये <code>/weblogin</code> पाठवा (1-click login) किंवा Email OTP / Password वापरा.
@@ -312,6 +322,10 @@
       <div class="resend-row">
         <span id="resend-timer">Resend in <strong id="resend-countdown">60</strong>s</span>
         <button id="btn-resend" class="btn-link" onclick="sendOTP(true, lastOtpChannel)" disabled>Resend OTP</button>
+      </div>
+
+      <div id="otp-step-deeplink-box" style="display:none;margin-top:0.7rem;">
+        <a id="otp-step-deeplink-btn" class="btn-primary" style="display:block;text-align:center;text-decoration:none;background:#229ED9;font-size:0.86rem;padding:0.65rem 1rem;" href="#" target="_blank" rel="noopener">🤖 Open Bot for Instant Auto-Login / Get OTP →</a>
       </div>
 
       <div style="margin-top:0.65rem;text-align:center;">
@@ -423,9 +437,11 @@ const FP_TZ  = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 let emailAddr       = '';
 let lastOtpChannel  = 'telegram';
 let resendInterval  = null;
-let tgPollInterval  = null;
-let tgPollToken     = '';
-let tgPollInFlight  = false;
+let tgPollInterval   = null;
+let tgPollToken      = '';
+let tgPollInFlight   = false;
+let inlineDlTimer    = null;
+let lastInlineLookup = '';
 
 // ─── Tab switcher ─────────────────────────────────────────────────────────────
 function switchTab(tab) {
@@ -510,6 +526,7 @@ async function sendOTP(isResend = false, channel = 'telegram') {
       if (res.status === 429) {
         document.getElementById('otp-email-display').textContent = emailAddr;
         showStep('otp');
+        showOtpStepDeepLink(data.deep_link, data.poll_token);
         clearOTPBoxes();
         document.getElementById('d0').focus();
         startResendTimer();
@@ -564,6 +581,7 @@ async function sendOTP(isResend = false, channel = 'telegram') {
     if (altEmailBtn) altEmailBtn.style.display = usedChannel === 'email' ? 'none' : 'inline-block';
 
     showStep('otp');
+    showOtpStepDeepLink(data.deep_link, data.poll_token);
     clearOTPBoxes();
     document.getElementById('d0').focus();
     startResendTimer();
@@ -577,14 +595,62 @@ async function sendOTP(isResend = false, channel = 'telegram') {
   }
 }
 
+function showOtpStepDeepLink(deepLink, pollToken) {
+  const box = document.getElementById('otp-step-deeplink-box');
+  const btn = document.getElementById('otp-step-deeplink-btn');
+  if (deepLink && box && btn) {
+    btn.href = deepLink;
+    box.style.display = 'block';
+    if (pollToken) startTGLoginPoll(pollToken);
+  } else if (box) {
+    box.style.display = 'none';
+  }
+}
+
+async function fetchInlineDeepLink(rawVal) {
+  const val = (rawVal || '').trim();
+  const box = document.getElementById('inline-tg-deeplink-box');
+  const btn = document.getElementById('inline-tg-deeplink-btn');
+  const digits = val.replace(/\D/g, '');
+  const looksValid = (digits.length >= 10) || (val.includes('@') && val.includes('.'));
+  if (!looksValid) {
+    if (box) box.style.display = 'none';
+    lastInlineLookup = '';
+    return;
+  }
+  if (val === lastInlineLookup && box && box.style.display === 'block') return;
+  lastInlineLookup = val;
+  try {
+    const fd = new FormData();
+    fd.append('email', val);
+    const res = await fetch('/login/tg/deeplink', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data && data.ok && data.deep_link && box && btn) {
+      emailAddr = val;
+      btn.href = data.deep_link;
+      btn.textContent = data.linked
+        ? '🤖 Open Telegram Bot — Instant Login / Get OTP →'
+        : '🤖 Open Telegram Bot — Link & Get OTP →';
+      box.style.display = 'block';
+      if (data.poll_token && data.linked) {
+        startTGLoginPoll(data.poll_token);
+      }
+    } else if (box) {
+      box.style.display = 'none';
+    }
+  } catch (_) {}
+}
+
 function startTGLoginPoll(token) {
   stopTGLoginPoll();
   if (!token) return;
   tgPollToken = token;
   const statusBox = document.getElementById('tglink-poll-status');
   const statusTxt = document.getElementById('tglink-poll-text');
+  const inlineTxt = document.getElementById('inline-tg-poll-text');
   if (statusBox) statusBox.style.display = 'block';
   if (statusTxt) statusTxt.textContent = 'Waiting for Telegram Start… (Start दाबताच आपोआप login होईल)';
+  if (inlineTxt) inlineTxt.textContent = 'Telegram मध्ये Start दाबताच आपोआप login होईल (किंवा OTP येईल)';
   tgPollInterval = setInterval(pollTGLoginOnce, 2000);
 }
 
@@ -728,6 +794,18 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   });
+
+  // Auto-show clickable Telegram deep-link as soon as user types mobile/email
+  const idInput = document.getElementById('otp-email');
+  if (idInput) {
+    const scheduleInlineLookup = () => {
+      if (inlineDlTimer) clearTimeout(inlineDlTimer);
+      inlineDlTimer = setTimeout(() => fetchInlineDeepLink(idInput.value), 420);
+    };
+    idInput.addEventListener('input', scheduleInlineLookup);
+    idInput.addEventListener('blur', () => fetchInlineDeepLink(idInput.value));
+    idInput.addEventListener('paste', () => setTimeout(() => fetchInlineDeepLink(idInput.value), 50));
+  }
 
   // Run service check on load
   setLoginMethod('otp'); // default to OTP

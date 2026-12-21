@@ -72,6 +72,26 @@ type User struct {
 	TgApiHash string `bson:"tg_api_hash,omitempty" json:"-"`
 }
 
+// IsRealTelegramID returns true only for genuine Telegram user IDs (strictly below FakeTGBase).
+func IsRealTelegramID(id int64) bool {
+	return id > 0 && id < FakeTGBase
+}
+
+// RealTelegramID returns the user's real Telegram ID (prefers tg_uid, falls back to legacy telegram_id if real),
+// and NEVER returns a spoofed/fake ID (>= FakeTGBase).
+func (u *User) RealTelegramID() int64 {
+	if u == nil {
+		return 0
+	}
+	if IsRealTelegramID(u.TelegramID) {
+		return u.TelegramID
+	}
+	if IsRealTelegramID(u.LegacyTGID) {
+		return u.LegacyTGID
+	}
+	return 0
+}
+
 // Session — one active session per user (new login kills old)
 type Session struct {
 	ID        primitive.ObjectID `bson:"_id,omitempty"`

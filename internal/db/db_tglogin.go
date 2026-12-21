@@ -62,7 +62,12 @@ func CreateTGLoginToken(userID primitive.ObjectID) (string, error) {
 	ctx, cancel := Ctx()
 	defer cancel()
 
-	_, _ = ColTGLoginTokens.DeleteMany(ctx, bson.M{"user_id": userID, "used": false})
+	// Delete only old unused non-magic totp tokens (NEVER delete active magic_ login links!)
+	_, _ = ColTGLoginTokens.DeleteMany(ctx, bson.M{
+		"user_id": userID,
+		"used":    false,
+		"token":   bson.M{"$not": primitive.Regex{Pattern: "^magic_"}},
+	})
 
 	token, err := generateLoginToken()
 	if err != nil {
@@ -222,6 +227,49 @@ func CreateMagicLoginToken(userID primitive.ObjectID) (string, error) {
 		return "", err
 	}
 	return token, nil
+}
+
+// GetOrCreateTGLoginToken — reuses an active unconsumed non-magic deep-link token (with >= 2 min left)
+// or creates a fresh one. Safe to call on login-page input debounce without churning tokens.
+func GetOrCreateTGLoginToken(userID primitive.ObjectID) (string, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+
+	var existing TGLoginToken
+	err := ColTGLoginTokens.FindOne(ctx, bson.M{
+		"user_id":    userID,
+		"used":       false,
+		"consumed":   bson.M{"$ne": true},
+		"token":      bson.M{"$not": primitive.Regex{Pattern: "^magic_"}},
+		"expires_at": bson.M{"$gt": time.Now().Add(2 * time.Minute)},
+	}, options.FindOne().SetSort(bson.M{"created_at": -1})).Decode(&existing)
+	if err == nil && existing.Token != "" {
+		return existing.Token, nil
+	}
+	return CreateTGLoginToken(userID)
+}
+
+// PeekMagicLoginToken — read-only check for GET /login/magic (so Telegram link-preview bots never consume it).
+func PeekMagicLoginToken(token string) (*TGLoginToken, error) {
+	if token == "" || len(token) < 20 {
+		return nil, nil
+	}
+	ctx, cancel := Ctx()
+	defer cancel()
+
+	var rec TGLoginToken
+	err := ColTGLoginTokens.FindOne(ctx, bson.M{
+		"token":      token,
+		"used":       false,
+		"expires_at": bson.M{"$gt": time.Now()},
+	}).Decode(&rec)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &rec, nil
 }
 
 // ConsumeMagicLoginToken — atomically marks a single-use magic login token as used and returns it.

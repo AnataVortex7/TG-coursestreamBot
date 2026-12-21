@@ -1334,14 +1334,19 @@ func ListAllAnnouncements() ([]Announcement, error) {
 // GetUserByTelegramID finds a website user by their linked Telegram ID.
 // Returns (nil, nil) if no user has this Telegram ID linked yet.
 func GetUserByTelegramID(telegramID int64) (*User, error) {
-	if telegramID == 0 {
+	if !IsRealTelegramID(telegramID) {
 		return nil, nil
 	}
 	ctx, cancel := Ctx()
 	defer cancel()
 
 	var u User
-	err := ColUsers.FindOne(ctx, bson.M{"tg_uid": telegramID}).Decode(&u)
+	err := ColUsers.FindOne(ctx, bson.M{
+		"$or": []bson.M{
+			{"tg_uid": telegramID},
+			{"telegram_id": telegramID},
+		},
+	}).Decode(&u)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, nil

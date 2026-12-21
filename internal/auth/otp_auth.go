@@ -155,11 +155,30 @@ func SendOTPHandler(c *gin.Context) {
 		return
 	}
 
-	// ── Case A: Telegram आधीच linked ──────────────────────────────────────────
-	if user.TelegramID != 0 {
+	// Always resolve genuine Telegram ID (prefers tg_uid, falls back to real telegram_id; never uses FakeTGBase spoof)
+	realTGID := user.RealTelegramID()
+
+	// Helper to attach clickable deep-link + poll_token for ALL users
+	buildDeepLink := func() (string, string) {
+		botUser := activeBotUsername()
+		if botUser == "" {
+			return "", ""
+		}
+		tok, terr := db.GetOrCreateTGLoginToken(user.ID)
+		if terr != nil || tok == "" {
+			return "", ""
+		}
+		return fmt.Sprintf("https://t.me/%s?start=totp_%s", botUser, tok), tok
+	}
+
+	// ── Case A: Telegram आधीच linked (real TG ID) ────────────────────────────
+	if realTGID != 0 {
 		if !db.CanSendOTP(otpKey) {
+			dl, pt := buildDeepLink()
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error": "Please wait 60 seconds before requesting a new OTP.",
+				"error":      "Please wait 60 seconds before requesting a new OTP.",
+				"deep_link":  dl,
+				"poll_token": pt,
 			})
 			return
 		}
@@ -178,22 +197,19 @@ func SendOTPHandler(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Telegram bot not ready. Try Email OTP or Password login."})
 			return
 		}
-		if err := SendTelegramOTP(user.TelegramID, otpPlain); err != nil {
-			log.Printf("[OTP] Telegram send FAILED for %s (tg:%d): %v", identifier, user.TelegramID, err)
+		if err := SendTelegramOTP(realTGID, otpPlain); err != nil {
+			log.Printf("[OTP] Telegram send FAILED for %s (real_tg:%d): %v", identifier, realTGID, err)
 			_ = db.DeleteOTP(otpKey)
-			// Navin BOT_TOKEN asel kiva user ne bot la ajun /start kela nasel → deep-link "Start Bot & Get OTP" button dya!
-			if botUser := activeBotUsername(); botUser != "" {
-				if tok, terr := db.CreateTGLoginToken(user.ID); terr == nil && tok != "" {
-					deepLink := fmt.Sprintf("https://t.me/%s?start=totp_%s", botUser, tok)
-					c.JSON(http.StatusOK, gin.H{
-						"need_bot_start": true,
-						"deep_link":      deepLink,
-						"poll_token":     tok,
-						"has_email":      strings.TrimSpace(user.Email) != "",
-						"message":        "Bot la ajun Start kele nahi (kiva navin bot ahe). Khali 'Start Bot & Get OTP' button daba — Telegram madhe Start dabtacha background madhe instant auto-login hoil (aani optional OTP pan yeil)!",
-					})
-					return
-				}
+			// Navin BOT_TOKEN asel kiva user ne bot la ajun /start kela nasel → deep-link "Start Bot & Auto-Login" button dya!
+			if dl, pt := buildDeepLink(); dl != "" {
+				c.JSON(http.StatusOK, gin.H{
+					"need_bot_start": true,
+					"deep_link":      dl,
+					"poll_token":     pt,
+					"has_email":      strings.TrimSpace(user.Email) != "",
+					"message":        "Bot la ajun Start kele nahi (kiva navin bot ahe). Khali button daba — Telegram madhe Start dabtacha background madhe instant auto-login hoil (aani optional OTP pan yeil)!",
+				})
+				return
 			}
 			// Fallback to Email OTP if email + SMTP configured
 			if sendViaEmail(true) {
@@ -205,9 +221,12 @@ func SendOTPHandler(c *gin.Context) {
 			return
 		}
 
+		dl, pt := buildDeepLink()
 		c.JSON(http.StatusOK, gin.H{
-			"message": "OTP sent to your Telegram account.",
-			"channel": "telegram",
+			"message":    "OTP sent to your Telegram account.",
+			"channel":    "telegram",
+			"deep_link":  dl,
+			"poll_token": pt,
 		})
 		return
 	}
@@ -465,10 +484,78 @@ func generateOTP() string {
 	return fmt.Sprintf("%d", 1000+n.Int64())
 }
 
+// GetTGDeepLinkHandler — POST /login/tg/deeplink
+// Login page var mobile/email taklyavar lagech clickable Telegram deep-link + poll_token deto (ALL users).
+func GetTGDeepLinkHandler(c *gin.Context) {
+	identifier := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
+	if len(identifier) < 4 {
+		c.JSON(http.StatusOK, gin.H{"ok": false})
+		return
+	}
+	user, err := db.GetUserByMobileOrEmail(identifier)
+	if err != nil || user == nil || !user.IsActive {
+		c.JSON(http.StatusOK, gin.H{"ok": false})
+		return
+	}
+	botUser := activeBotUsername()
+	if botUser == "" {
+		c.JSON(http.StatusOK, gin.H{"ok": false})
+		return
+	}
+	tok, err := db.GetOrCreateTGLoginToken(user.ID)
+	if err != nil || tok == "" {
+		c.JSON(http.StatusOK, gin.H{"ok": false})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"ok":         true,
+		"deep_link":  fmt.Sprintf("https://t.me/%s?start=totp_%s", botUser, tok),
+		"poll_token": tok,
+		"linked":     user.RealTelegramID() != 0,
+	})
+}
+
 // MagicLoginHandler — GET /login/magic?token=magic_...
-// Bot madhe /weblogin taklyavar milalelya 1-click link varun instant login (no OTP typing needed).
+// READ-ONLY on GET so Telegram/WhatsApp link-preview bots NEVER consume the single-use token!
+// Renders a tiny auto-submitting POST form that logs real browsers in within ~50ms.
 func MagicLoginHandler(c *gin.Context) {
 	tok := strings.TrimSpace(c.Query("token"))
+	rec, err := db.PeekMagicLoginToken(tok)
+	if err != nil || rec == nil {
+		c.HTML(http.StatusBadRequest, "login.html", gin.H{
+			"tab":               "login",
+			"error":             "Magic login link expired or already used. Send /weblogin in Telegram bot for a fresh link.",
+			"registration_open": db.GetSettingBool(db.SettingRegistrationOpen, true),
+		})
+		return
+	}
+	// Safe HTML escaping for token (alphanumeric + underscore only)
+	safeTok := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			return r
+		}
+		return -1
+	}, tok)
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signing in…</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e8eaf0;font-family:system-ui,-apple-system,sans-serif}.box{text-align:center;padding:2rem;background:#181a24;border:1px solid #2a2d3d;border-radius:14px;max-width:360px;width:90%%}button{margin-top:1rem;width:100%%;padding:.8rem 1.2rem;border:0;border-radius:10px;background:#6c63ff;color:#fff;font-weight:600;font-size:.95rem;cursor:pointer}</style>
+</head><body><div class="box">
+<h3 style="margin:0 0 .5rem">⚡ Instant Sign In</h3>
+<p style="margin:0;color:#9aa0b4;font-size:.88rem">Logging you into your courses…</p>
+<form id="mf" method="POST" action="/login/magic">
+<input type="hidden" name="token" value="%s">
+<button type="submit">Continue to Courses →</button>
+</form></div>
+<script>setTimeout(function(){var f=document.getElementById('mf');if(f)f.submit();},50);</script>
+</body></html>`, safeTok)))
+}
+
+// MagicLoginConsumeHandler — POST /login/magic
+// Atomically consumes the single-use magic login token and issues the session cookie.
+func MagicLoginConsumeHandler(c *gin.Context) {
+	tok := strings.TrimSpace(c.PostForm("token"))
 	rec, err := db.ConsumeMagicLoginToken(tok)
 	if err != nil || rec == nil {
 		c.HTML(http.StatusBadRequest, "login.html", gin.H{
@@ -489,17 +576,17 @@ func MagicLoginHandler(c *gin.Context) {
 	}
 	tokenStr, expiresAt, err := issueToken(user.ID, user.Username)
 	if err != nil {
-		c.Redirect(http.StatusFound, "/login")
+		c.Redirect(http.StatusSeeOther, "/login")
 		return
 	}
 	ip := clientIP(c)
 	ua := c.GetHeader("User-Agent")
 	if err := db.UpsertSession(user.ID, tokenStr, ip, ua, expiresAt); err != nil {
-		c.Redirect(http.StatusFound, "/login")
+		c.Redirect(http.StatusSeeOther, "/login")
 		return
 	}
 	setCookie(c, tokenStr, int(sessionExpiry.Seconds()))
-	c.Redirect(http.StatusFound, "/courses")
+	c.Redirect(http.StatusSeeOther, "/courses")
 }
 
 // PollTGLoginHandler — POST /login/tg/poll
@@ -528,8 +615,8 @@ func PollTGLoginHandler(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "Account not found or disabled."})
 		return
 	}
-	// Defense-in-depth: confirm the Telegram ID that tapped /start matches this user's linked TelegramID
-	if user.TelegramID == 0 || rec.VerifiedBy != user.TelegramID {
+	// Defense-in-depth: confirm the Telegram ID that tapped /start matches this user's real linked TelegramID
+	if realTG := user.RealTelegramID(); realTG == 0 || rec.VerifiedBy != realTG {
 		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "Telegram account mismatch."})
 		return
 	}
