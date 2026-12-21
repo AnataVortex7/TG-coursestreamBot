@@ -567,6 +567,13 @@ async function sendOTP(isResend = false, channel = 'telegram') {
       return;
     }
 
+    // channel नसेल तर OTP पाठवलेलाच नाही (account सापडले नाही)
+    if (!data.channel) {
+      showAlert('warn', 'OTP पाठवता आला नाही. Mobile/email बरोबर आहे का तपासा, किंवा आधी bot मध्ये /start करून register करा.');
+      resetSendBtn();
+      return;
+    }
+
     // ── OTP sent (Telegram or Email) ─────────────────────────────────────────
     const usedChannel = data.channel || lastOtpChannel;
     lastOtpChannel = usedChannel;

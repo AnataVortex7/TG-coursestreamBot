@@ -94,7 +94,19 @@ func SendTelegramDM(userID int64, text string) error {
 	if botToken != "" {
 		if hErr := sendHTTPDM(botToken, userID, text); hErr != nil {
 			log.Printf("[SendTelegramDM] HTTP Bot API send to %d failed: %v", userID, hErr)
-			return hErr
+			// HTTP blocked + peer not cached: bots can usually reach a user who
+			// has started the bot with access_hash 0 over MTProto.
+			ctx, cancel := context.WithTimeout(Bot.CreateContext(), 8*time.Second)
+			defer cancel()
+			if _, zErr := Bot.API().MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
+				Peer:     &tg.InputPeerUser{UserID: userID},
+				Message:  text,
+				RandomID: rand.Int63(),
+			}); zErr != nil {
+				log.Printf("[SendTelegramDM] MTProto (access_hash 0) to %d failed: %v", userID, zErr)
+				return hErr
+			}
+			return nil
 		}
 		return nil
 	}

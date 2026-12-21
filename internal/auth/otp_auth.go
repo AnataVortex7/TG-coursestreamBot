@@ -232,12 +232,6 @@ func SendOTPHandler(c *gin.Context) {
 	}
 
 	// ── Case B: Telegram अजून linked नाही → deep-link token (or Email OTP) ────
-	if !db.CanCreateTGLoginToken(user.ID) {
-		c.JSON(http.StatusTooManyRequests, gin.H{
-			"error": "Please wait a bit before requesting a new Telegram link.",
-		})
-		return
-	}
 	botUser := activeBotUsername()
 	if botUser == "" {
 		if sendViaEmail(true) {
@@ -247,7 +241,8 @@ func SendOTPHandler(c *gin.Context) {
 		return
 	}
 
-	token, err := db.CreateTGLoginToken(user.ID)
+	// Reuse the live token: the page already creates one while the number is typed.
+	token, err := db.GetOrCreateTGLoginToken(user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Server error. Try again."})
 		return

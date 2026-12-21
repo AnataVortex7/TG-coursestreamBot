@@ -119,6 +119,9 @@ func GetUserByMobileOrEmail(identifier string) (*User, error) {
 		}
 		if tgID, err := strconv.ParseInt(clean, 10, 64); err == nil && tgID > 0 {
 			orClauses = append(orClauses, bson.M{"tg_uid": tgID})
+			if IsRealTelegramID(tgID) { // old records keep the ID only in telegram_id
+				orClauses = append(orClauses, bson.M{"telegram_id": tgID})
+			}
 		}
 	}
 
