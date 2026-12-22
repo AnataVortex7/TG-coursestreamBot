@@ -83,6 +83,7 @@ func cmdSetTG(ctx *ext.Context, u *ext.Update) error {
 	// जर या user ला आधी pre-download cache केलेले courses असतील तर admin ला
 	// notify करा — /predownload परत चालवल्यावर fast cache-hit delivery होईल.
 	go func() {
+		defer recoverGo()
 		accesses, err := db.ActiveAccessForUser(user.ID)
 		if err != nil || len(accesses) == 0 {
 			return

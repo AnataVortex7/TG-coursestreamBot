@@ -169,6 +169,7 @@ func WarmUserPeerCache(log *zap.Logger) {
 // WarmUserPeerCacheDelayed — startup वर थोड्या delay नंतर सगळ्या linked users चा peer cache warm करतो.
 func WarmUserPeerCacheDelayed(log *zap.Logger, delay time.Duration) {
 	go func() {
+		defer recoverGo()
 		time.Sleep(delay)
 		WarmUserPeerCache(log)
 	}()
@@ -180,6 +181,7 @@ func WarmUserPeerCacheDelayed(log *zap.Logger, delay time.Duration) {
 // member nasel he race condition टाळण्यासाठी.
 func WarmAdminPeerCacheDelayed(log *zap.Logger, delay time.Duration) {
 	go func() {
+		defer recoverGo()
 		time.Sleep(delay)
 		WarmAdminPeerCache(log)
 	}()

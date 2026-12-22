@@ -89,6 +89,7 @@ func pingHuggingFace(rawURL, token string) PingResult {
 	// space la wake up karat nahi. Tyamule background madhe ek actual GET mara, 
 	// jyamule space wake up hovu shakto (jar to sleeping asel).
 	go func() {
+		defer recoverGo()
 		r, err := http.NewRequest(http.MethodGet, rawURL, nil)
 		if err == nil {
 			r.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")

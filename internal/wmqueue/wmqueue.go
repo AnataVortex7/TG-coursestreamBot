@@ -1153,6 +1153,7 @@ func SecretOK(headerVal string) bool {
 
 func StartCleanupLoop() {
 	go func() {
+		defer recoverGo()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
@@ -1386,6 +1387,7 @@ func DeleteTgMessage(botToken string, chatID int64, msgID int64) {
 func StartColabWatcher() {
 	loadUnfinishedJobsFromDB()
 	go func() {
+		defer recoverGo()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		previouslyOnline := make(map[string]bool)

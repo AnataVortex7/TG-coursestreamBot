@@ -43,6 +43,7 @@ var runCmd = &cobra.Command{
 var startTime time.Time = time.Now()
 
 func runApp(cmd *cobra.Command, args []string) {
+	setupMemory()
 	utils.InitLogger(false)
 	config.Load(utils.Logger, cmd)
 	utils.InitLogger(config.ValueOf.Dev)
@@ -123,6 +124,7 @@ func runApp(cmd *cobra.Command, args []string) {
 	workers.AddDefaultClient(mainBot, mainBot.Self)
 	go bot.StartUserBotFromDB(log)
 	go func() {
+		defer recoverGo()
 		time.Sleep(2 * time.Second)
 		bot.NotifyAllowedUsers("🟢 Service restarted successfully!")
 	}()
@@ -230,6 +232,7 @@ func runApp(cmd *cobra.Command, args []string) {
 	// परत परत spam होऊ नये म्हणून version-gate. Peer cache warm व्हायला वेळ
 	// द्यायला 12 सेकंद उशिरा (वरच्या दोन्ही warm-calls नंतर).
 	go func() {
+		defer recoverGo()
 		time.Sleep(12 * time.Second)
 		announceDeployIfNewVersion(mainBot, log)
 	}()
@@ -297,6 +300,7 @@ func setupGracefulShutdown(mainLogger *zap.Logger) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
+		defer recoverGo()
 		sig := <-sigCh
 		mainLogger.Sugar().Infof("Shutdown signal %v — Telegram clients thambvun lease release karto", sig)
 		bot.ShutdownAll()

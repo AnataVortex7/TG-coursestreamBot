@@ -40,6 +40,7 @@ func DeleteUserPermanently(user *db.User) (*UserDeleteResult, error) {
 		type clr struct{ deleted, failed int }
 		ch := make(chan clr, 1)
 		go func() {
+			defer recoverGo()
 			d, f, _ := ClearTrackedMsgs(MainBotClient, user.ID, primitive.NilObjectID, utils.Logger)
 			d += ClearScheduledChatMsgs(MainBotClient, user.TelegramID)
 			ch <- clr{d, f}

@@ -75,6 +75,7 @@ func storeStreamMeta(userIDHex, userEmail, userName, fileName, workerURL, stream
 			ReplacedAt:   time.Now(),
 		})
 		go func() {
+			defer recoverGo()
 			time.Sleep(2 * time.Minute)
 			recentlyReplacedMeta.Delete(userIDHex)
 		}()
@@ -182,6 +183,7 @@ func handleWatch(c *gin.Context) {
 
 	// Record view — fire-and-forget
 	go func() {
+		defer recoverGo()
 		if err := db.RecordView(currentUserID, verified.MessageID, verified.ChannelID, cachedFile.CourseID); err != nil {
 			log.Warn("failed to record view", zap.Error(err))
 		}
@@ -549,6 +551,7 @@ func handleSavePosition(c *gin.Context) {
 		return
 	}
 	go func() {
+		defer recoverGo()
 		_ = db.SaveWatchPosition(currentUserID, verified.MessageID, verified.ChannelID, body.Position)
 	}()
 

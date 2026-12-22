@@ -385,6 +385,7 @@ func (b *bfCtx) renameOne(r bfRename) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
+		defer recoverGo()
 		tk := time.NewTicker(10 * time.Second)
 		defer tk.Stop()
 		for {

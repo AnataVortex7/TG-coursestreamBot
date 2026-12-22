@@ -207,6 +207,7 @@ func SendOTPHandler(c *gin.Context) {
 					"deep_link":      dl,
 					"poll_token":     pt,
 					"has_email":      strings.TrimSpace(user.Email) != "",
+					"email_hint":     maskEmail(user.Email),
 					"message":        "Bot la ajun Start kele nahi (kiva navin bot ahe). Khali button daba — Telegram madhe Start dabtacha background madhe instant auto-login hoil (aani optional OTP pan yeil)!",
 				})
 				return
@@ -225,6 +226,8 @@ func SendOTPHandler(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"message":    "OTP sent to your Telegram account.",
 			"channel":    "telegram",
+			"has_email":  strings.TrimSpace(user.Email) != "",
+			"email_hint": maskEmail(user.Email),
 			"deep_link":  dl,
 			"poll_token": pt,
 		})
@@ -255,6 +258,7 @@ func SendOTPHandler(c *gin.Context) {
 		"deep_link":          deepLink,
 		"poll_token":         token,
 		"has_email":          strings.TrimSpace(user.Email) != "",
+		"email_hint":         maskEmail(user.Email),
 		"message":            "Open Telegram and press Start. Complete the quick phone-number verification there, then come back here and request the OTP again.",
 	})
 }
@@ -479,6 +483,23 @@ func generateOTP() string {
 	return fmt.Sprintf("%d", 1000+n.Int64())
 }
 
+// maskEmail — "rahulpatil@gmail.com" -> "ra*****l@gmail.com" (suruvat + shevat disto, majha lapavla jato).
+func maskEmail(email string) string {
+	email = strings.TrimSpace(email)
+	at := strings.LastIndex(email, "@")
+	if at <= 0 {
+		return ""
+	}
+	local, domain := []rune(email[:at]), email[at:]
+	switch {
+	case len(local) <= 2:
+		return string(local[:1]) + "***" + domain
+	case len(local) <= 4:
+		return string(local[:1]) + "***" + string(local[len(local)-1:]) + domain
+	}
+	return string(local[:2]) + strings.Repeat("*", len(local)-3) + string(local[len(local)-1:]) + domain
+}
+
 // GetTGDeepLinkHandler — POST /login/tg/deeplink
 // Login page var mobile/email taklyavar lagech clickable Telegram deep-link + poll_token deto (ALL users).
 func GetTGDeepLinkHandler(c *gin.Context) {
@@ -492,17 +513,21 @@ func GetTGDeepLinkHandler(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": false})
 		return
 	}
+	hasEmail := strings.TrimSpace(user.Email) != ""
+	emailHint := maskEmail(user.Email)
 	botUser := activeBotUsername()
 	if botUser == "" {
-		c.JSON(http.StatusOK, gin.H{"ok": false})
+		c.JSON(http.StatusOK, gin.H{"ok": false, "has_email": hasEmail, "email_hint": emailHint})
 		return
 	}
 	tok, err := db.GetOrCreateTGLoginToken(user.ID)
 	if err != nil || tok == "" {
-		c.JSON(http.StatusOK, gin.H{"ok": false})
+		c.JSON(http.StatusOK, gin.H{"ok": false, "has_email": hasEmail, "email_hint": emailHint})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
+		"has_email":  hasEmail,
+		"email_hint": emailHint,
 		"ok":         true,
 		"deep_link":  fmt.Sprintf("https://t.me/%s?start=totp_%s", botUser, tok),
 		"poll_token": tok,

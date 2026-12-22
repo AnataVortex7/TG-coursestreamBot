@@ -1216,6 +1216,7 @@ func submitGiftCardPurchase(ctx *ext.Context, u *ext.Update, chatID int64, cours
 	// Website सारखाच email notify (best-effort — fail झालं तरी user ला submit confirm दाखवतो,
 	// कारण Telegram notify वरचं आधीच झालेलं आहे).
 	go func() {
+		defer recoverGo()
 		adminEmail := os.Getenv("ADMIN_EMAIL")
 		info := email.PurchaseInfo{
 			UserFullName: dbUser.FullName,
@@ -1989,6 +1990,7 @@ func handlePlayFolder(ctx *ext.Context, u *ext.Update, chatID int64, courseID, f
 
 	handedOff = true
 	go func() {
+		defer recoverGo()
 		defer unlockBulk(chatID, courseID)
 		sent, failed := 0, 0
 		for i, msgID := range msgIDs {
@@ -2149,6 +2151,7 @@ func handlePlayCourse(ctx *ext.Context, u *ext.Update, chatID int64, courseID pr
 
 	handedOff = true
 	go func() {
+		defer recoverGo()
 		defer unlockBulk(chatID, courseID)
 		toPeer := ctx.PeerStorage.GetInputPeerById(chatID)
 		sent, failed := 0, 0

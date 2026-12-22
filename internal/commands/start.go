@@ -64,6 +64,7 @@ func start(ctx *ext.Context, u *ext.Update) error {
 
 	// auto-delivery: registered user + ajun lectures nahit -> popup (confirm zalyavarch delivery)
 	go func() {
+		defer recoverGo()
 		time.Sleep(1500 * time.Millisecond) // Welcome message nantar
 		MaybePromptAutoDelivery(ctx, chatId)
 	}()

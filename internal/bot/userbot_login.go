@@ -161,6 +161,7 @@ func (u *UserBotStruct) sendCodeAttempt(phone string, apiID int, apiHash string)
 	resultCh    := make(chan loginResult, 1)
 
 	go func() {
+		defer recoverGo()
 		runErr := tgClient.Run(ctx, func(ctx context.Context) error {
 			rawAPI := tgClient.API()
 
@@ -378,6 +379,7 @@ func (u *UserBotStruct) StartFromSession(sessionStr string) {
 	// Navin login zalyavar jaruna client aadhi band (same account doni connection nako)
 	u.setClient(nil)
 	go func() {
+		defer recoverGo()
 		client, dead, err := connectSessionWithRetry(log, sessionStr)
 		if err != nil {
 			log.Error("Userbot restart failed", zap.Error(err))

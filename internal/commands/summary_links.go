@@ -307,6 +307,7 @@ func sendTextOnlyCopy(
 		}
 
 		go func() {
+			defer recoverGo()
 			lCtx, lCancel := context.WithTimeout(context.Background(), 1*time.Minute)
 			defer lCancel()
 			logCh, lerr := utils.GetLogChannelPeer(lCtx, botClient.API(), botClient.PeerStorage)

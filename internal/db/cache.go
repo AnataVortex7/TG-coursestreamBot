@@ -29,8 +29,40 @@ type ttlCache struct {
 	data map[string]cacheEntry
 }
 
+var allTTLCaches []*ttlCache
+
 func newTTLCache() *ttlCache {
-	return &ttlCache{data: make(map[string]cacheEntry)}
+	c := &ttlCache{data: make(map[string]cacheEntry)}
+	allTTLCaches = append(allTTLCaches, c)
+	return c
+}
+
+// sweepExpired — expire zalele entries map madhun kadhto (aadhi kadhich kadhat navhte => memory vadhat hoti).
+func (c *ttlCache) sweepExpired() int {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for k, e := range c.data {
+		if now.After(e.expiresAt) {
+			delete(c.data, k)
+			n++
+		}
+	}
+	return n
+}
+
+func init() {
+	go func() {
+		defer func() { _ = recover() }()
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for range t.C {
+			for _, c := range allTTLCaches {
+				c.sweepExpired()
+			}
+		}
+	}()
 }
 
 func (c *ttlCache) get(key string) (interface{}, bool) {

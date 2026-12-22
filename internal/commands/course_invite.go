@@ -669,6 +669,7 @@ func handleCourseChatMemberUpdate(ctx *ext.Context, u *ext.Update) error {
 		}()
 	} else if isLeave {
 		go func() {
+			defer recoverGo()
 			db.CourseInviteMarkLeft(chatID, userID)
 		}()
 	}

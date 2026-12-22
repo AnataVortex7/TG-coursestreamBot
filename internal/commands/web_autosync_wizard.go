@@ -67,6 +67,7 @@ func asWebClientForKey(ctx context.Context, key string) (*gotgproto.Client, erro
 		}
 		ch := make(chan connRes, 1)
 		go func() {
+			defer recoverGo()
 			cl, e := userbotClientByOwner(id)
 			ch <- connRes{c: cl, err: e}
 		}()

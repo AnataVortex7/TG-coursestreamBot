@@ -144,6 +144,7 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 
 			done := make(chan error, 1)
 			go func() {
+				defer recoverGo()
 				err := Workers.Add(config.ValueOf.MultiTokens[i])
 				done <- err
 			}()

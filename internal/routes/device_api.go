@@ -124,6 +124,7 @@ func handleNotifyAdminDeviceIssue(c *gin.Context) {
 	go bot.NotifyAllowedUsers(msg)
 
 	go func() {
+		defer recoverGo()
 		if config.ValueOf.AdminEmail == "" {
 			return
 		}

@@ -235,6 +235,7 @@ func (m *command) LoadAdminStream(d dispatcher.Dispatcher) {
 
 	cleanupStaleColabTemp()
 	go func() {
+		defer recoverGo()
 		for range time.Tick(30 * time.Minute) {
 			cleanupStaleColabTemp()
 		}
@@ -421,6 +422,7 @@ func cmdGrantUserbotAccess(ctx *ext.Context, u *ext.Update) error {
 	reply(ctx, u, fmt.Sprintf("✅ Telegram ID `%d` ला Userbot DL चा Access दिला!", tgID))
 
 	go func() {
+		defer recoverGo()
 		kb := mainReplyKeyboardForUser(tgID)
 		if SendTelegramDMWithMarkup != nil {
 			_ = SendTelegramDMWithMarkup(tgID, "🎉 *तुम्हाला Userbot Features चा ॲक्सेस मिळाला आहे!*\n\nखालील मेनूमधून तुम्ही युझरबॉट फिचर्स वापरू शकता.", kb)
@@ -1670,6 +1672,7 @@ func runUserbotDL(p *userbotDLParams, resumeJob *db.UserbotDLJob) error {
 
 	// ── Goroutine: process all messages ──────────────────────────────────────
 	go func() {
+		defer recoverGo()
 		// [NEW] Cancel context — /stopuserbotdl ने cancel करता येतो
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
@@ -2535,6 +2538,7 @@ func runPreDownload(ctx *ext.Context, senderID, adminChatID int64, identifier st
 	}
 
 	go func() {
+		defer recoverGo()
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
 		defer func() {
@@ -3011,6 +3015,7 @@ func runCopyChannel(ctx context.Context, senderID, adminChatID int64, srcArg, de
 	)))
 
 	go func() {
+		defer recoverGo()
 		bgCtx, bgCancel := context.WithCancel(context.Background())
 		pID := addActiveProcess(senderID, bgCancel)
 		defer func() {
@@ -4170,6 +4175,7 @@ func sendPreparedMessage(
 		// [FIX] Log channel: doc reference extract — fallback safe
 		if markCopied(chatID, msgID) {
 			go func() {
+				defer recoverGo()
 				logMedia := tg.InputMediaClass(inputMedia)
 				if dm := inputMediaDocFromUpdates(scResult); dm != nil {
 					logMedia = dm
@@ -4372,6 +4378,7 @@ func downloadWatermarkAndReupload(
 			attemptCtx, attemptCancel := context.WithCancel(dlCtx)
 			watchDone := make(chan struct{})
 			go func() {
+				defer recoverGo()
 				tk := time.NewTicker(10 * time.Second)
 				defer tk.Stop()
 				for {

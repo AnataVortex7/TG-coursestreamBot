@@ -140,6 +140,7 @@ func cmdRegister(ctx *ext.Context, u *ext.Update) error {
 
 	if adminEmail := config.ValueOf.AdminEmail; adminEmail != "" {
 		go func() {
+			defer recoverGo()
 			_ = email.SendRegistrationRequest(adminEmail, identifier, user.FullName, chatID)
 		}()
 	}
@@ -398,6 +399,7 @@ func sendLinkRequestToAdmin(ctx *ext.Context, u *ext.Update, chatID int64, ident
 	}
 	if adminEmail := config.ValueOf.AdminEmail; adminEmail != "" {
 		go func() {
+			defer recoverGo()
 			_ = email.SendRegistrationRequest(adminEmail, identifier, user.FullName, chatID)
 		}()
 	}
@@ -437,6 +439,7 @@ func finishSelfRegister(ctx *ext.Context, u *ext.Update, chatID int64, st *selfR
 	linked := db.SetUserTelegramID(newUser.ID, chatID) == nil
 	if linked {
 		go func() {
+			defer recoverGo()
 			time.Sleep(4 * time.Second)
 			MaybePromptAutoDelivery(ctx, chatID)
 		}()
@@ -454,6 +457,7 @@ func finishSelfRegister(ctx *ext.Context, u *ext.Update, chatID int64, st *selfR
 	}
 	if adminEmail := config.ValueOf.AdminEmail; adminEmail != "" {
 		go func() {
+			defer recoverGo()
 			_ = email.SendRegistrationRequest(adminEmail, firstNonEmpty(st.Email, st.Mobile), st.FullName, chatID)
 		}()
 	}

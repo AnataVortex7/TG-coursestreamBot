@@ -137,6 +137,7 @@ func startHeartbeat(log *zap.Logger) {
 	stopBeat = cancel
 	mu.Unlock()
 	go func() {
+		defer recoverGo()
 		t := time.NewTicker(renewEvery)
 		defer t.Stop()
 		fails := 0

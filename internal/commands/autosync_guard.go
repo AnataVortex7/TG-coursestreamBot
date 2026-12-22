@@ -84,6 +84,7 @@ func asGuard[T any](ctx context.Context, taskID string, fn func(ctx context.Cont
 	done := make(chan struct{})
 	limit := asStallTimeout()
 	go func() {
+		defer recoverGo()
 		tk := time.NewTicker(10 * time.Second)
 		defer tk.Stop()
 		for {

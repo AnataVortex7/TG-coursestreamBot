@@ -226,6 +226,7 @@ func RegisterWorker(url string) {
 	Default.mu.Unlock()
 
 	go func() {
+		defer recoverGo()
 		healthy := Default.ping(url)
 		Default.mu.Lock()
 		for _, w := range Default.workers {
@@ -280,6 +281,7 @@ func AddAdminWorker(url string) error {
 
 	// Immediate health check
 	go func() {
+		defer recoverGo()
 		healthy := Default.ping(url)
 		Default.mu.Lock()
 		for _, w := range Default.workers {
@@ -492,6 +494,7 @@ func (r *Registry) startAdminPingLoop() {
 	r.adminPingStop = stop
 
 	go func() {
+		defer recoverGo()
 		ticker := time.NewTicker(adminPingInterval)
 		defer ticker.Stop()
 		for {

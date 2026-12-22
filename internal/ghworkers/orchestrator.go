@@ -126,6 +126,7 @@ func istDay(t time.Time) string { return t.In(ist).Format("2006-01-02") }
 func Start() {
 	startOnce.Do(func() {
 		go func() {
+			defer recoverGo()
 			time.Sleep(20 * time.Second)
 			t := time.NewTicker(tickEvery)
 			defer t.Stop()

@@ -136,6 +136,7 @@ func SendCourseRange(userID, courseID primitive.ObjectID, from, to int) (*SendCo
 		return nil, errors.New("Ha course ya user la aadhich pathavla jat aahe — thoda thamba")
 	}
 	go func() {
+		defer recoverGo()
 		defer pcsRelease(key)
 		sent, failed := runCourseSend(context.Background(), botClient, user, course, courseID, from, to)
 		msg := fmt.Sprintf("✅ Admin panel: %s la '%s' cha %d lectures pathavle.", user.FullName, course.Title, sent)

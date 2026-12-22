@@ -840,6 +840,7 @@ func gateFinish(ctx *ext.Context, u *ext.Update, chatID int64, headline string) 
 		_, _ = ctx.Reply(u, ext.ReplyTextString(text), &ext.ReplyOpts{Markup: markup})
 	}
 	go func() {
+		defer recoverGo()
 		time.Sleep(4 * time.Second)
 		MaybePromptAutoDelivery(ctx, chatID)
 	}()

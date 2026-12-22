@@ -1019,6 +1019,7 @@ func adminSyncChannel(c *gin.Context) {
 
 	// Background goroutine — API immediately return karto
 	go func() {
+		defer recoverGo()
 		ctx := context.Background()
 		const batchSize = 100
 
@@ -1244,6 +1245,7 @@ func adminGrantAccess(c *gin.Context) {
 
 	// User la email — course detail (title + expiry) tyachya email var
 	go func() {
+		defer recoverGo()
 		if user.Email == "" {
 			return
 		}
@@ -1828,6 +1830,7 @@ func adminChangeUserPassword(c *gin.Context) {
 	// Email notification — email असल्यासच, silently fail if email down
 	if user.Email != "" {
 		go func() {
+			defer recoverGo()
 			if err := email.SendPasswordChangedEmail(user.Email, user.FullName, req.Password); err != nil {
 				golog.Printf("[admin] password change mail failed for %s: %v", user.Email, err)
 			}

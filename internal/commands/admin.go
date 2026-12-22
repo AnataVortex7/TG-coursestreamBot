@@ -491,6 +491,7 @@ func cmdGrantAccess(ctx *ext.Context, u *ext.Update) error {
 	}
 
 	go func() {
+		defer recoverGo()
 		if user.Email == "" {
 			return
 		}
@@ -535,6 +536,7 @@ func cmdRevokeAccess(ctx *ext.Context, u *ext.Update) error {
 	reply(ctx, u, fmt.Sprintf("✅ Access revoked for user: %s\n⏳ पाठवलेले lectures delete होत आहेत...", user.Username))
 
 	go func() {
+		defer recoverGo()
 		_, _, _ = ClearTrackedMsgs(MainBotClient, user.ID, courseID, nil)
 	}()
 
@@ -566,6 +568,7 @@ func cmdClearUserChat(ctx *ext.Context, u *ext.Update) error {
 
 	adminID := u.EffectiveUser().GetID()
 	go func() {
+		defer recoverGo()
 		deleted, failed, cErr := ClearTrackedMsgs(MainBotClient, user.ID, primitive.NilObjectID, nil)
 
 		msg := fmt.Sprintf("✅ `%s` — %d messages delete झाले.", user.FullName, deleted)

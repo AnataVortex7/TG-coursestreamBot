@@ -84,6 +84,7 @@ func StartProgressBarTicker(
 	send func(text string),
 ) {
 	go func() {
+		defer recoverGo()
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {

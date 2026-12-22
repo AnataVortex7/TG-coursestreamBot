@@ -389,6 +389,7 @@ func DoRegister(c *gin.Context) {
 	// Admin la naveen registration cha mail - jo paryant admin "Special User"
 	// ON karat nahi, tya user la courses cha fakt buy-now page disel.
 	go func() {
+		defer recoverGo()
 		if config.ValueOf.AdminEmail == "" {
 			return
 		}

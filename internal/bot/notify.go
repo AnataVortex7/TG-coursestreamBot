@@ -39,6 +39,7 @@ func NotifyAllowedUsers(text string) {
 	for _, id := range adminIDs {
 		adminID := id
 		go func() {
+			defer recoverGo()
 			if err := SendTelegramDM(adminID, text); err != nil {
 				log.Printf("[Notify] AllowedUser %d MTProto DM failed: %v — trying HTTP fallback", adminID, err)
 				if botToken != "" {

@@ -433,6 +433,7 @@ func cmdStartUserbotDL(c *gin.Context) {
 		req.EndMsg = req.StartMsg
 	}
 	go func() {
+		defer recoverGo()
 		_ = commands.WebStartUserbotDL(req.ChatID, req.StartMsg, req.EndMsg, req.TopicID)
 	}()
 	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "UserbotDL background madhe suru zale aahe!"})

@@ -299,7 +299,7 @@
       <a id="btn-open-telegram" class="btn-primary" style="display:block;text-align:center;text-decoration:none;" href="#" target="_blank" rel="noopener">🤖 Start Bot &amp; Auto-Login →</a>
       <button id="btn-tglink-enter-otp" class="btn-primary" style="margin-top:0.55rem;background:transparent;border:1px solid var(--accent);color:var(--accent);" onclick="openOTPBoxAfterBotStart()">🔑 Enter Optional OTP Instead</button>
       <button id="btn-tglink-continue" class="btn-primary" style="margin-top:0.5rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'telegram')">🔄 Retry Send OTP on Telegram</button>
-      <button class="btn-primary" style="margin-top:0.5rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'email')">📧 Send OTP to Email instead</button>
+      <button id="btn-tglink-email" class="btn-primary" style="margin-top:0.5rem;background:transparent;border:1px solid var(--border);color:var(--text);" onclick="sendOTP(false, 'email')">📧 Send OTP to Email instead</button>
       <div style="margin-top:0.9rem;text-align:center;">
         <button class="btn-link" style="font-size:0.8rem;color:var(--muted);" onclick="goBackToEmail()">← Change mobile/email</button>
       </div>
@@ -496,6 +496,31 @@ function clearAlert() {
   el.innerHTML = '';
 }
 
+// ─── Email hint: registered email aahe ka + suruvat/shevat (ra***l@gmail.com) ──
+function applyEmailHint(hasEmail, hint) {
+  ['btn-send-email-otp', 'btn-tglink-email', 'btn-alt-email'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    if (hasEmail === undefined || hasEmail === null) return;
+    if (hasEmail) {
+      b.disabled = false;
+      b.style.opacity = '';
+      b.textContent = id === 'btn-alt-email'
+        ? '📧 Telegram OTP आला नाही? Email वर पाठवा (' + hint + ')'
+        : '📧 Send OTP to Email (' + hint + ')';
+    } else {
+      b.disabled = true;
+      b.style.opacity = '0.55';
+      b.textContent = '📧 Email registered नाही (Telegram / Password वापरा)';
+    }
+  });
+}
+
+function resetEmailHint() {
+  const d = {'btn-send-email-otp': '📧 Send OTP to Email instead', 'btn-tglink-email': '📧 Send OTP to Email instead', 'btn-alt-email': "📧 Didn't get Telegram OTP? Send to Email"};
+  Object.keys(d).forEach(id => { const b = document.getElementById(id); if (b) { b.disabled = false; b.style.opacity = ''; b.textContent = d[id]; } });
+}
+
 // ─── OTP: Send ────────────────────────────────────────────────────────────────
 async function sendOTP(isResend = false, channel = 'telegram') {
   stopTGLoginPoll();
@@ -543,6 +568,8 @@ async function sendOTP(isResend = false, channel = 'telegram') {
       resetSendBtn();
       return;
     }
+
+    if (typeof data.has_email === 'boolean') applyEmailHint(data.has_email, data.email_hint || '');
 
     // ── Navin Bot Start nahi kiva Telegram link nahi → deep-link "Start Bot & Get OTP" dakhva ──
     if ((data.need_bot_start || data.need_telegram_link) && data.deep_link) {
@@ -621,6 +648,7 @@ async function fetchInlineDeepLink(rawVal) {
   const digits = val.replace(/\D/g, '');
   const looksValid = (digits.length >= 10) || (val.includes('@') && val.includes('.'));
   if (!looksValid) {
+    resetEmailHint();
     if (box) box.style.display = 'none';
     lastInlineLookup = '';
     return;
@@ -632,6 +660,8 @@ async function fetchInlineDeepLink(rawVal) {
     fd.append('email', val);
     const res = await fetch('/login/tg/deeplink', { method: 'POST', body: fd });
     const data = await res.json();
+    if (data && typeof data.has_email === 'boolean') applyEmailHint(data.has_email, data.email_hint || '');
+    else resetEmailHint();
     if (data && data.ok && data.deep_link && box && btn) {
       emailAddr = val;
       btn.href = data.deep_link;
