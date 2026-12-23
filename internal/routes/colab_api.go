@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 
-	"EverythingSuckz/fsb/internal/ghworkers"
 	"EverythingSuckz/fsb/internal/wmqueue"
 
 	"github.com/gin-gonic/gin"
@@ -32,13 +31,12 @@ func (e *allRoutes) LoadColabAPI(r *Route) {
 
 	wmqueue.StartCleanupLoop()
 	wmqueue.StartColabWatcher()
-	ghworkers.Start() // GitHub Actions workspaces auto start/stop
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 func colabSecretOK(c *gin.Context) bool {
-	return wmqueue.SecretOK(c.GetHeader("X-Secret-Key"))
+	return wmqueue.SecretOK(c.GetHeader("X-Secret-Key")) || approvedWorker(c)
 }
 
 // ── GET /api/colab/poll ───────────────────────────────────────────────────────

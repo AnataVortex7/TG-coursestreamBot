@@ -1142,7 +1142,10 @@ func editTgMessageAttempt(botToken string, chatID int64, msgID int, text string,
 // ── SecretOK ──────────────────────────────────────────────────────────────────
 
 func SecretOK(headerVal string) bool {
-	secret := os.Getenv("COLAB_SECRET_KEY")
+	secret := strings.TrimSpace(os.Getenv("COLAB_SECRET_KEY"))
+	if secret == "" {
+		secret = strings.TrimSpace(os.Getenv("COLAB_SECRET")) // worker side name
+	}
 	if secret == "" {
 		return false
 	}

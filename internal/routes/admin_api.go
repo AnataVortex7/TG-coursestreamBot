@@ -435,8 +435,6 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	api.GET("/settings/colab", adminGetColabToggles)
 	api.POST("/settings/colab", adminSetColabToggles)
 
-	// ── GitHub Actions workspaces (auto start/stop watermark workers) ───
-	registerGHWorkersAdmin(api)
 	registerAdminCommandsAPI(api)
 }
 

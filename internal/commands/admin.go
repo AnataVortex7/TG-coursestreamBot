@@ -15,6 +15,7 @@ import (
 
 	"github.com/celestix/gotgproto/dispatcher"
 	"github.com/celestix/gotgproto/dispatcher/handlers"
+	"github.com/celestix/gotgproto/dispatcher/handlers/filters"
 	"github.com/celestix/gotgproto/ext"
 	"github.com/gotd/td/tg"
 	"go.mongodb.org/mongo-driver/bson"
@@ -53,6 +54,7 @@ func (m *command) LoadAdmin(d dispatcher.Dispatcher) {
 	d.AddHandler(handlers.NewCommand("colabstop", adminOnly(cmdColabStop)))
 	d.AddHandler(handlers.NewCommand("colabstart", adminOnly(cmdColabStart)))
 	d.AddHandler(handlers.NewCommand("colabstatus", adminOnly(cmdColabStatus)))
+	d.AddHandler(handlers.NewCallbackQuery(filters.CallbackQuery.Prefix("clb:"), handleColabWorkerCb))
 	d.AddHandler(handlers.NewCommand("colabubdloff", adminOnly(cmdColabUserbotDLOff)))
 	d.AddHandler(handlers.NewCommand("colabubdlon", adminOnly(cmdColabUserbotDLOn)))
 	d.AddHandler(handlers.NewCommand("colabnonwmoff", adminOnly(cmdColabNonWMOff)))
@@ -1172,7 +1174,8 @@ func cmdColabStatus(ctx *ext.Context, u *ext.Update) error {
 		}
 		msg += fmt.Sprintf("\n  • %s — %s (worker %s)", job.JobID, job.FileName, workerShort)
 	}
-	reply(ctx, u, msg)
+	msg, markup := colabWorkerButtons(msg)
+	cbShow(ctx, u, msg, markup)
 	return dispatcher.EndGroups
 }
 
