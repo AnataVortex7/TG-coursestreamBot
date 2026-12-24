@@ -285,8 +285,8 @@ func (u *UserBotStruct) AddBotsAsAdminsForChannel(channelID int64) error {
 		}
 	}
 
-	// Step 3: Pratyek worker bot (main bot + multi-token bots) loop.
-	for _, bot := range Workers.Bots {
+	// Step 3: Pratyek worker bot (main bot + multi-token + admin DB bots) loop.
+	for _, bot := range Workers.ListSnapshot() {
 		isAdmin := false
 		for _, admin := range currentAdmins {
 			if admin == bot.Self.ID {
@@ -365,10 +365,14 @@ func (u *UserBotStruct) AddBotsAsAdmins() error {
 }
 
 func PromoteWorkerBotsUsingMainBot(channelID int64, log *zap.Logger) {
-	if Workers == nil || len(Workers.Bots) <= 1 {
+	if Workers == nil {
 		return
 	}
-	mainBot := Workers.Bots[0]
+	snapshot := Workers.ListSnapshot()
+	if len(snapshot) <= 1 {
+		return
+	}
+	mainBot := GetMainBot()
 	if mainBot == nil || mainBot.Client == nil {
 		return
 	}
@@ -438,8 +442,10 @@ func PromoteWorkerBotsUsingMainBot(channelID int64, log *zap.Logger) {
 		}
 	}
 
-	for i := 1; i < len(Workers.Bots); i++ {
-		bot := Workers.Bots[i]
+	for _, bot := range snapshot {
+		if bot == nil || bot.Self == nil || bot.IsDefault {
+			continue
+		}
 		if currentAdmins[bot.Self.ID] {
 			continue
 		}

@@ -133,7 +133,7 @@ func runApp(cmd *cobra.Command, args []string) {
 	// एकत्र (mismatch टाळायला — access_hash प्रत्येक bot साठी वेगळा असतो).
 	commands.WorkerBotsList = func() []commands.WorkerBotInfo {
 		var out []commands.WorkerBotInfo
-		for _, w := range bot.Workers.Bots {
+		for _, w := range bot.Workers.ListSnapshot() {
 			if w != nil && w.Self != nil {
 				out = append(out, commands.WorkerBotInfo{ID: w.Self.ID, Username: w.Self.Username})
 			}

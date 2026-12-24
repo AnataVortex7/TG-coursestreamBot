@@ -416,6 +416,14 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	api.POST("/worker/add", handleAdminWorkerAdd)
 	api.DELETE("/worker/remove", handleAdminWorkerRemove)
 
+	// ── Streaming Bot Tokens (permanent admin-added Telegram worker bots) ────
+	api.GET("/streaming-bots/list", handleAdminStreamingBotList)
+	api.POST("/streaming-bots/add", handleAdminStreamingBotAdd)
+	api.POST("/streaming-bots/check", handleAdminStreamingBotCheck)
+	api.POST("/streaming-bots/sync", handleAdminStreamingBotSync)
+	api.DELETE("/streaming-bots/remove", handleAdminStreamingBotRemove)
+	api.DELETE("/streaming-bots/remove-invalid", handleAdminStreamingBotRemoveInvalid)
+
 	// ── Live streams — admin panel real-time stream tracking ──────────────
 	api.GET("/stream/live", handleAdminLiveStreams)
 

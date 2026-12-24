@@ -8,7 +8,7 @@ func ShutdownAll() {
 	UserBot.Stop()
 	commands.StopAllUserbotClients()
 	if Workers != nil {
-		for _, w := range Workers.Bots {
+		for _, w := range Workers.ListSnapshot() {
 			if w != nil && w.Client != nil {
 				w.Client.Stop()
 			}

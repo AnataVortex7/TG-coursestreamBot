@@ -38,6 +38,7 @@ var (
 	ColTGLoginTokens    *mongo.Collection // Telegram OTP-login deep-link tokens (TTL: 10 min)
 	ColDeliveredCache   *mongo.Collection // in-bot watch: per-user watermarked-copy cache (log channel msg ref)
 	ColWMJobs           *mongo.Collection // temporary active watermark jobs queue (deleted on completion)
+	ColStreamingBots    *mongo.Collection // permanently saved streaming worker bot tokens (admin panel)
 )
 
 // ─── Models ──────────────────────────────────────────────────────────────────
@@ -317,6 +318,7 @@ func Connect() {
 	ColTGLoginTokens = Database.Collection("tg_login_tokens")       // ← Telegram OTP-login deep-link tokens
 	ColDeliveredCache = Database.Collection("delivered_cache")      // ← in-bot watch: per-user watermarked-copy cache
 	ColWMJobs = Database.Collection("wm_jobs")              // ← temporary active watermark jobs queue
+	ColStreamingBots = Database.Collection("streaming_bots") // ← permanently saved streaming worker bot tokens
 
 	createIndexes()
 	log.Printf("[db] connected to MongoDB — database: %s", dbName)
@@ -363,6 +365,10 @@ func createIndexes() {
 	// workers: unique URL
 	ensureIndex(ctx, ColWorkers, bson.D{{Key: "url", Value: 1}}, true)
 	ensureIndex(ctx, ColWorkers, bson.D{{Key: "status", Value: 1}}, false)
+
+	// streaming_bots: unique bot_id and token (permanent admin-added streaming bots)
+	ensureIndex(ctx, ColStreamingBots, bson.D{{Key: "bot_id", Value: 1}}, true)
+	ensureIndex(ctx, ColStreamingBots, bson.D{{Key: "token", Value: 1}}, true)
 
 	// otp_records: fast email lookup + TTL auto-delete on expires_at
 	ensureIndex(ctx, ColOTPs, bson.D{{Key: "email", Value: 1}}, false)
