@@ -53,17 +53,13 @@ func handlePublicStream(c *gin.Context) {
 	var file *types.File
 
 	if channelID == 0 {
-		// Existing: worker bot + LOG_CHANNEL
-		worker := bot.GetNextWorker()
-		if worker == nil || worker.Client == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Streaming worker unavailable. Please retry shortly."})
-			return
-		}
-		file, err = utils.FileFromMessage(c, worker.Client, messageID)
-		if err != nil {
+		// Existing: worker bot + LOG_CHANNEL (with automatic fallback across pool + Main Bot)
+		worker, loadedFile, loadErr := fetchFileWithWorkerFallback(c, "FileFromMessage(public-stream)", messageID, 0)
+		if loadErr != nil || worker == nil || worker.Client == nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not load file."})
 			return
 		}
+		file = loadedFile
 		servePublicStream(c, w, req, file, func(start, end int64) (io.ReadCloser, error) {
 			return stream.NewStreamPipe(c, worker.Client, file.Location, start, end, log)
 		})

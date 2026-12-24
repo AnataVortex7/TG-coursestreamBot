@@ -3222,8 +3222,9 @@ function renderStreamingBotSyncReport(sync, botUsername) {
       } else if (r.status === 'added_by_main_bot') {
         badge = '<span style="color:#16a34a;font-weight:600;font-size:12px">✅ Added (Main Bot)</span>';
       } else if (r.status === 'added_by_userbot') {
-        badge = '<span style="color:#2563eb;font-weight:600;font-size:12px">🔁 Added (Userbot Fallback)</span>';
-        if (r.main_bot_error) detail = 'Main Bot error: ' + r.main_bot_error;
+        const via = r.added_by_account ? ` (${esc(r.added_by_account)})` : ' (Userbot Fallback)';
+        badge = `<span style="color:#2563eb;font-weight:600;font-size:12px">🔁 Added${via}</span>`;
+        if (r.main_bot_error) detail = 'Main Bot: ' + r.main_bot_error;
       } else {
         badge = '<span style="color:#dc2626;font-weight:700;font-size:12px">⚠️ Add Manually</span>';
         const parts = [];
@@ -3257,7 +3258,7 @@ async function loadStreamingBots() {
     }
     let h = `<div style="margin-bottom:10px;font-size:12px;color:#666;display:flex;gap:14px;flex-wrap:wrap;align-items:center">
       <span>🟢 Active Streaming Bots: <b>${d.total_active || 0}</b></span>
-      <span>👤 Fallback Userbot: <b>${d.userbot_online ? '🟢 Connected' : '🔴 Offline'}</b></span>
+      <span>👤 Fallback Userbots: <b>${d.userbot_online ? `🟢 ${d.userbot_count || 1} Connected` : '🔴 Offline'}</b></span>
       ${d.invalid_count > 0 ? `<span style="color:#dc2626;font-weight:700">❌ Invalid Tokens: ${d.invalid_count}</span>` : ''}
     </div>`;
     if (d.invalid_count > 0) {

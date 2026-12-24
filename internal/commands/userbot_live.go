@@ -134,3 +134,129 @@ func userbotClientByOwner(id int64) (*gotgproto.Client, error) {
 	userbotClientsMu.Unlock()
 	return c, nil
 }
+
+// LiveUserbotAccount represents one active, connected Telegram userbot session
+// (either the System Userbot or a per-user saved userbot session from MongoDB).
+type LiveUserbotAccount struct {
+	Key    string
+	Label  string
+	UserID int64
+	Client *gotgproto.Client
+}
+
+func formatUserbotLabel(prefix string, c *gotgproto.Client, doc *db.UserBotSessionDoc) string {
+	if c != nil && c.Self != nil {
+		if u := strings.TrimSpace(c.Self.Username); u != "" {
+			return prefix + " (@" + u + ")"
+		}
+		if fn := strings.TrimSpace(c.Self.FirstName); fn != "" {
+			return prefix + " (" + fn + ")"
+		}
+	}
+	if doc != nil {
+		if u := strings.TrimSpace(doc.Username); u != "" {
+			return prefix + " (@" + u + ")"
+		}
+		if fn := strings.TrimSpace(doc.FirstName); fn != "" {
+			return prefix + " (" + fn + ")"
+		}
+		if ph := strings.TrimSpace(doc.Phone); ph != "" {
+			return prefix + " (" + ph + ")"
+		}
+	}
+	return prefix
+}
+
+// GetAllLiveUserbotClients returns every active userbot session available in this
+// server (System Userbot + all per-user saved userbot sessions), deduplicated by
+// Telegram UserID and reusing cached clients to avoid AUTH_KEY_DUPLICATED.
+func GetAllLiveUserbotClients() []LiveUserbotAccount {
+	var out []LiveUserbotAccount
+	seenUID := make(map[int64]bool)
+
+	// 1. System userbot first (already connected in memory)
+	if GetLiveUserbotClient != nil {
+		if sysClient := GetLiveUserbotClient(); sysClient != nil {
+			var uid int64
+			if sysClient.Self != nil {
+				uid = sysClient.Self.ID
+			}
+			if uid != 0 {
+				seenUID[uid] = true
+			}
+			out = append(out, LiveUserbotAccount{
+				Key:    db.SystemUserbotKey(),
+				Label:  formatUserbotLabel("System Userbot", sysClient, nil),
+				UserID: uid,
+				Client: sysClient,
+			})
+		}
+	}
+
+	// 2. All other live saved userbot sessions from MongoDB
+	if db.Database == nil {
+		return out
+	}
+	docs, err := liveUserbotSessions()
+	if err != nil {
+		return out
+	}
+	for i := range docs {
+		d := docs[i]
+		if d.Key == db.SystemUserbotKey() || !strings.HasPrefix(d.Key, "user_") {
+			continue
+		}
+		ownerID, perr := strconv.ParseInt(strings.TrimPrefix(d.Key, "user_"), 10, 64)
+		if perr != nil || ownerID == 0 {
+			continue
+		}
+		cl, cerr := userbotClientByOwner(ownerID)
+		if cerr != nil || cl == nil {
+			continue
+		}
+		var uid int64
+		if cl.Self != nil {
+			uid = cl.Self.ID
+		} else {
+			uid = d.UserID
+		}
+		if uid != 0 && seenUID[uid] {
+			continue
+		}
+		if uid != 0 {
+			seenUID[uid] = true
+		}
+		out = append(out, LiveUserbotAccount{
+			Key:    d.Key,
+			Label:  formatUserbotLabel("Userbot", cl, &d),
+			UserID: uid,
+			Client: cl,
+		})
+	}
+	return out
+}
+
+// CountSavedUserbotSessions returns the number of active/saved userbot sessions
+// without making slow Telegram network pings (safe for fast UI list loads).
+func CountSavedUserbotSessions() int {
+	count := 0
+	if GetLiveUserbotClient != nil && GetLiveUserbotClient() != nil {
+		count++
+	}
+	if db.Database == nil {
+		return count
+	}
+	docs, err := db.GetAllUserBotSessions()
+	if err != nil {
+		return count
+	}
+	for _, d := range docs {
+		if d.Session == "" || d.Key == db.SystemUserbotKey() {
+			continue
+		}
+		if strings.HasPrefix(d.Key, "user_") {
+			count++
+		}
+	}
+	return count
+}

@@ -209,31 +209,12 @@ func (u *UserBotStruct) AddBotsAsAdminsForChannel(channelID int64) error {
 	// la matra raw channel ID (-100 prefix shivay) lagto, nahitar "no channels
 	// found" yet — LOG_CHANNEL hyaआधीच config.go madhe stripInt() ne strip hoто
 	// mhanun te direct chalte, course channels sathi ithech strip karावे lagते.
-	mtprotoID := channelID
-	if mtprotoID < 0 {
-		mtprotoID = (-mtprotoID) - 1000000000000
-	}
-
-	channelInfos, err := cl.API().ChannelsGetChannels(
-		ctx,
-		[]tg.InputChannelClass{
-			&tg.InputChannel{
-				ChannelID: mtprotoID,
-			},
-		},
-	)
+	chEntry, err := resolveInputChannelForClient(ctx, cl, channelID, true)
 	if err != nil {
 		u.log.Error("AddBotsAsAdminsForChannel: channel info nahi milali", zap.Int64("channel_id", channelID), zap.Error(err))
 		return errors.New("failed to get channel info")
 	}
-	if len(channelInfos.GetChats()) == 0 {
-		return errors.New("no channels found")
-	}
-	channelChat, ok := channelInfos.GetChats()[0].(*tg.Channel)
-	if !ok {
-		return errors.New("unexpected chat type")
-	}
-	inputChannel := channelChat.AsInput()
+	inputChannel := chEntry.Input
 
 	// Step 1: Userbot swatah admin/owner aahe ka check karto.
 	selfParticipant, err := cl.API().ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{

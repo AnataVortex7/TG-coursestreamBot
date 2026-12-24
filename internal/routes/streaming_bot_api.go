@@ -156,13 +156,14 @@ func handleAdminStreamingBotList(c *gin.Context) {
 		}
 	}
 
-	userbotOnline := bot.UserBot != nil && bot.UserBot.GetClient() != nil
+	ubCount := bot.CountAvailableUserbots()
 	c.JSON(http.StatusOK, gin.H{
 		"ok":             true,
 		"bots":           out,
 		"total_active":   activeCount,
 		"invalid_count":  invalidCount,
-		"userbot_online": userbotOnline,
+		"userbot_online": ubCount > 0,
+		"userbot_count":  ubCount,
 	})
 }
 

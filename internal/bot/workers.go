@@ -282,6 +282,45 @@ func GetNextWorker() *Worker {
 	return worker
 }
 
+// GetWorkerOrder advances the round-robin index and returns all active workers
+// (starting with the selected worker, followed by the remaining workers in order).
+// This lets streaming routes load-balance across worker bots while automatically
+// falling back to another bot (such as the Main Bot) if a newly added worker bot
+// is not yet an admin in a particular course channel.
+func GetWorkerOrder() []*Worker {
+	if Workers == nil {
+		if mainBot := GetMainBot(); mainBot != nil && mainBot.Client != nil {
+			return []*Worker{mainBot}
+		}
+		return nil
+	}
+	Workers.mut.Lock()
+	defer Workers.mut.Unlock()
+	n := len(Workers.Bots)
+	if n == 0 {
+		if Bot != nil {
+			return []*Worker{{
+				Client:    Bot,
+				Self:      Bot.Self,
+				BotToken:  config.ValueOf.BotToken,
+				IsDefault: true,
+				AddedBy:   "main",
+			}}
+		}
+		return nil
+	}
+	start := (Workers.index + 1) % n
+	Workers.index = start
+	out := make([]*Worker, 0, n)
+	for i := 0; i < n; i++ {
+		w := Workers.Bots[(start+i)%n]
+		if w != nil && w.Client != nil {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 type tokenSource struct {
 	Token   string
 	AddedBy string

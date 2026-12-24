@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"EverythingSuckz/fsb/internal/commands"
 	"github.com/gotd/td/tg"
 )
 
@@ -103,15 +104,15 @@ func TestEnsureBotInAllCourseGroups_MainFallbackAndManual(t *testing.T) {
 			return false, errors.New("unknown")
 		}
 	}
-	courseSyncUserbotFunc = func(ctx context.Context, channelID, botID int64, botUsername string) (bool, error) {
+	courseSyncUserbotFunc = func(ctx context.Context, channelID, botID int64, botUsername string) (bool, string, error) {
 		ubCalls[channelID]++
 		switch channelID {
 		case -1001003:
-			return false, nil
+			return false, "System Userbot (@sys)", nil
 		case -1001004:
-			return false, errors.New("userbot account is not connected")
+			return false, "", errors.New("userbot account is not connected")
 		default:
-			return false, errors.New("unexpected userbot call")
+			return false, "", errors.New("unexpected userbot call")
 		}
 	}
 
@@ -204,5 +205,111 @@ func TestIsInvalidBotTokenErr(t *testing.T) {
 		if IsInvalidBotTokenErr(errors.New(msg)) {
 			t.Errorf("expected IsInvalidBotTokenErr=false for transient error %q", msg)
 		}
+	}
+}
+
+func TestHumanizeTelegramSyncError(t *testing.T) {
+	msg1 := humanizeTelegramSyncError("Main Bot", "picoclow118bot", errors.New("rpcDoRequest: rpc error code 403: CHAT_ADMIN_INVITE_REQUIRED"))
+	if !strings.Contains(msg1, "Telegram does not allow a Bot") || !strings.Contains(msg1, "@picoclow118bot") {
+		t.Errorf("unexpected humanized CHAT_ADMIN_INVITE_REQUIRED: %q", msg1)
+	}
+	msg2 := humanizeTelegramSyncError("Userbot", "picoclow118bot", errors.New("rpcDoRequest: rpc error code 400: CHANNEL_INVALID"))
+	if !strings.Contains(msg2, "not a member") {
+		t.Errorf("unexpected humanized CHANNEL_INVALID: %q", msg2)
+	}
+}
+
+func TestEnsureBotInAllCourseGroups_MultiUserbotAutoSelectionAndUserAccess(t *testing.T) {
+	oldList := courseSyncListTargetsFunc
+	oldMain := courseSyncMainBotFunc
+	oldUB := courseSyncUserbotFunc
+	oldListUBs := listLiveUserbotsFunc
+	oldSingleUB := trySingleUserbotFunc
+	oldDelay := courseSyncDelay
+	defer func() {
+		courseSyncListTargetsFunc = oldList
+		courseSyncMainBotFunc = oldMain
+		courseSyncUserbotFunc = oldUB
+		listLiveUserbotsFunc = oldListUBs
+		trySingleUserbotFunc = oldSingleUB
+		courseSyncDelay = oldDelay
+	}()
+
+	courseSyncDelay = 0
+	// Use the REAL multi-userbot dispatcher (tryEnsureBotViaAnyUserbot) with mocked userbot sessions!
+	courseSyncUserbotFunc = tryEnsureBotViaAnyUserbot
+
+	courseSyncListTargetsFunc = func() ([]syncTargetChat, error) {
+		return []syncTargetChat{
+			{ChannelID: -1005001, Title: "Course 1 (Only Userbot #2 is Admin)"},
+			{ChannelID: -1005002, Title: "Course 2 Supergroup (Userbot #3 Member Invite + MainBot Promote)"},
+			{ChannelID: -1005003, Title: "Course 3 Broadcast Channel (Userbot #3 Subscriber Only)"},
+			{ChannelID: -1005004, Title: "Course 4 (No Userbot is Member)"},
+		}, nil
+	}
+
+	// Main Bot fails on all 4 with Telegram's bot-cannot-add-bot rule
+	courseSyncMainBotFunc = func(ctx context.Context, channelID, botID int64, botUsername string) (bool, error) {
+		return false, errors.New("Telegram does not allow a Bot (Main Bot) to add another bot")
+	}
+
+	// 3 available live userbot sessions
+	listLiveUserbotsFunc = func() []commands.LiveUserbotAccount {
+		return []commands.LiveUserbotAccount{
+			{Key: "system", Label: "System Userbot (@sys)", UserID: 1001},
+			{Key: "user_2", Label: "Userbot (@rahul)", UserID: 1002},
+			{Key: "user_3", Label: "Userbot (@member_only)", UserID: 1003},
+		}
+	}
+
+	trySingleUserbotFunc = func(ctx context.Context, acc commands.LiveUserbotAccount, channelID, botID int64, botUsername string) UserbotAttemptOutcome {
+		switch channelID {
+		case -1005001:
+			// Only Userbot #2 (@rahul) is in this group as Admin!
+			if acc.UserID == 1002 {
+				return UserbotAttemptOutcome{InChat: true, Succeeded: true, AccountNote: acc.Label}
+			}
+			return UserbotAttemptOutcome{InChat: false}
+		case -1005002:
+			// Only Userbot #3 (@member_only) is in this supergroup (normal user access -> invites + Main Bot promotes!)
+			if acc.UserID == 1003 {
+				return UserbotAttemptOutcome{InChat: true, Succeeded: true, AccountNote: acc.Label + " (invited) + Main Bot (promoted to Admin)"}
+			}
+			return UserbotAttemptOutcome{InChat: false}
+		case -1005003:
+			// Broadcast channel: Userbot #3 is subscriber-only -> cannot add bot to Broadcast Channel
+			if acc.UserID == 1003 {
+				return UserbotAttemptOutcome{
+					InChat: true,
+					Err:    errors.New(acc.Label + " has only member/subscriber access in this Broadcast Channel — Telegram requires Admin ('Add New Admins') to add bots to channels"),
+				}
+			}
+			return UserbotAttemptOutcome{InChat: false}
+		case -1005004:
+			// None of the 3 userbots are in this chat
+			return UserbotAttemptOutcome{InChat: false}
+		default:
+			return UserbotAttemptOutcome{InChat: false}
+		}
+	}
+
+	summary, err := EnsureBotInAllCourseGroups(context.Background(), 8776518214, "picoclow118bot")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if summary.TotalGroups != 4 || summary.AddedByUserbot != 2 || summary.ManualRequired != 2 {
+		t.Fatalf("unexpected summary counts: %+v", summary)
+	}
+	if summary.Results[0].Status != SyncStatusAddedByUserbot || summary.Results[0].AddedByAccount != "Userbot (@rahul)" {
+		t.Errorf("Course 1 should pick Userbot (@rahul), got: %+v", summary.Results[0])
+	}
+	if summary.Results[1].Status != SyncStatusAddedByUserbot || !strings.Contains(summary.Results[1].AddedByAccount, "invited") {
+		t.Errorf("Course 2 should succeed via member invite + promote, got: %+v", summary.Results[1])
+	}
+	if summary.Results[2].Status != SyncStatusManualRequired || !strings.Contains(summary.Results[2].UserbotError, "Broadcast Channel") {
+		t.Errorf("Course 3 should clearly report Broadcast Channel admin requirement, got: %+v", summary.Results[2])
+	}
+	if summary.Results[3].Status != SyncStatusManualRequired || !strings.Contains(summary.Results[3].UserbotError, "None of the 3 connected Userbot") {
+		t.Errorf("Course 4 should clearly report 3 checked userbots, got: %+v", summary.Results[3])
 	}
 }

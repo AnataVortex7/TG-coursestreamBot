@@ -2,6 +2,7 @@ package bot
 
 import (
 	"EverythingSuckz/fsb/config"
+	"EverythingSuckz/fsb/internal/commands"
 	"EverythingSuckz/fsb/internal/db"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/celestix/gotgproto"
@@ -25,10 +27,10 @@ type VerifiedBotInfo struct {
 }
 
 const (
-	SyncStatusAlreadyAdmin    = "already_admin"
-	SyncStatusAddedByMainBot  = "added_by_main_bot"
-	SyncStatusAddedByUserbot  = "added_by_userbot"
-	SyncStatusManualRequired  = "manual_required"
+	SyncStatusAlreadyAdmin   = "already_admin"
+	SyncStatusAddedByMainBot = "added_by_main_bot"
+	SyncStatusAddedByUserbot = "added_by_userbot"
+	SyncStatusManualRequired = "manual_required"
 )
 
 // CourseGroupSyncResult describes the outcome of adding/verifying a bot in one course group/channel.
@@ -36,6 +38,7 @@ type CourseGroupSyncResult struct {
 	ChannelID         int64  `json:"channel_id"`
 	Title             string `json:"title"`
 	Status            string `json:"status"` // already_admin | added_by_main_bot | added_by_userbot | manual_required
+	AddedByAccount    string `json:"added_by_account,omitempty"`
 	MainBotError      string `json:"main_bot_error,omitempty"`
 	UserbotError      string `json:"userbot_error,omitempty"`
 	ManualInstruction string `json:"manual_instruction,omitempty"`
@@ -60,6 +63,15 @@ type syncTargetChat struct {
 	Title     string
 }
 
+// UserbotAttemptOutcome captures the result of trying one userbot account on a target chat.
+type UserbotAttemptOutcome struct {
+	InChat       bool
+	AlreadyAdmin bool
+	Succeeded    bool
+	AccountNote  string // e.g. "Userbot (@rahul)" or "Userbot (@rahul) invited + Main Bot promoted"
+	Err          error
+}
+
 var (
 	botTokenFormatRe   = regexp.MustCompile(`^\d{5,20}:[A-Za-z0-9_-]{20,}$`)
 	telegramAPIBaseURL = "https://api.telegram.org"
@@ -68,7 +80,9 @@ var (
 	// Injectable hooks for unit testing without live Telegram/Mongo connections.
 	courseSyncListTargetsFunc = defaultListCourseSyncTargets
 	courseSyncMainBotFunc     = tryEnsureBotViaMainBot
-	courseSyncUserbotFunc     = tryEnsureBotViaUserbot
+	courseSyncUserbotFunc     = tryEnsureBotViaAnyUserbot
+	listLiveUserbotsFunc      = defaultListLiveUserbots
+	trySingleUserbotFunc      = ensureBotWithSingleUserbot
 	courseSyncDelay           = 600 * time.Millisecond
 )
 
@@ -233,10 +247,53 @@ func defaultListCourseSyncTargets() ([]syncTargetChat, error) {
 	return targets, nil
 }
 
+// CountAvailableUserbots returns how many connected userbot sessions are available
+// for fallback group/channel sync.
+func CountAvailableUserbots() int {
+	if n := commands.CountSavedUserbotSessions(); n > 0 {
+		return n
+	}
+	if UserBot != nil && UserBot.GetClient() != nil {
+		return 1
+	}
+	return 0
+}
+
+func defaultListLiveUserbots() []commands.LiveUserbotAccount {
+	accounts := commands.GetAllLiveUserbotClients()
+	if len(accounts) > 0 {
+		return accounts
+	}
+	// Fallback to system UserBot directly if commands hook wasn't wired yet
+	if UserBot != nil {
+		if cl := UserBot.GetClient(); cl != nil {
+			var uid int64
+			label := "System Userbot"
+			if cl.Self != nil {
+				uid = cl.Self.ID
+				if cl.Self.Username != "" {
+					label = "System Userbot (@" + cl.Self.Username + ")"
+				} else if cl.Self.FirstName != "" {
+					label = "System Userbot (" + cl.Self.FirstName + ")"
+				}
+			}
+			return []commands.LiveUserbotAccount{{
+				Key:    db.SystemUserbotKey(),
+				Label:  label,
+				UserID: uid,
+				Client: cl,
+			}}
+		}
+	}
+	return nil
+}
+
 // EnsureBotInAllCourseGroups checks every course group/channel (and LOG_CHANNEL)
 // to verify if @botUsername is already an admin; if not, it attempts to add/promote
-// the bot using the Main Bot first, falls back to the Userbot account on error,
-// and produces a clear manual-add message if both fail.
+// the bot using the Main Bot first, falls back across ALL connected Userbot sessions
+// (picking whichever userbot is in that group/channel — supporting Admin add or
+// Supergroup user-access invite + Main Bot promote), and produces a clear manual-add
+// message if all fail.
 func EnsureBotInAllCourseGroups(ctx context.Context, botID int64, botUsername string) (*CourseSyncSummary, error) {
 	cleanUser := strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
 	if botID <= 0 || cleanUser == "" {
@@ -263,27 +320,29 @@ syncLoop:
 			Title:     t.Title,
 		}
 
-		// Step 1: Try via Main Bot (which has admin privileges)
+		// Step 1: Try via Main Bot (checks already admin; promotes if bot is already in chat)
 		already, mainErr := courseSyncMainBotFunc(ctx, t.ChannelID, botID, cleanUser)
 		if already {
 			res.Status = SyncStatusAlreadyAdmin
 			summary.AlreadyAdmin++
 		} else if mainErr == nil {
 			res.Status = SyncStatusAddedByMainBot
+			res.AddedByAccount = "Main Bot"
 			summary.AddedByMainBot++
 		} else {
 			res.MainBotError = mainErr.Error()
 
-			// Step 2: Fallback via Userbot account
-			alreadyUB, ubErr := courseSyncUserbotFunc(ctx, t.ChannelID, botID, cleanUser)
+			// Step 2: Fallback across ALL available Userbot sessions — pick the one in this group/channel!
+			alreadyUB, accountNote, ubErr := courseSyncUserbotFunc(ctx, t.ChannelID, botID, cleanUser)
 			if alreadyUB {
 				res.Status = SyncStatusAlreadyAdmin
 				summary.AlreadyAdmin++
 			} else if ubErr == nil {
 				res.Status = SyncStatusAddedByUserbot
+				res.AddedByAccount = accountNote
 				summary.AddedByUserbot++
 			} else {
-				// Step 3: Both failed — clear manual add instruction
+				// Step 3: Both Main Bot and all Userbots failed — clear manual add instruction
 				res.UserbotError = ubErr.Error()
 				res.Status = SyncStatusManualRequired
 				res.ManualInstruction = fmt.Sprintf(
@@ -309,7 +368,7 @@ syncLoop:
 	if summary.ManualRequired > 0 {
 		summary.ManualActionRequired = true
 		summary.ManualMessage = fmt.Sprintf(
-			"Could not auto-add @%s to %d group(s) via Main Bot or Userbot fallback. Please add @%s manually as Admin in: %s",
+			"Could not auto-add @%s to %d group(s) via Main Bot or any connected Userbot session. Please add @%s manually as Admin in: %s",
 			cleanUser,
 			summary.ManualRequired,
 			cleanUser,
@@ -323,33 +382,86 @@ syncLoop:
 func tryEnsureBotViaMainBot(ctx context.Context, channelID, botID int64, botUsername string) (alreadyAdmin bool, err error) {
 	mainW := GetMainBot()
 	if mainW == nil || mainW.Client == nil {
-		return false, errors.New("main bot client is not running")
+		return false, errors.New("Main Bot client is not running")
 	}
-	return ensureBotAdminWithClient(ctx, mainW.Client, channelID, botID, botUsername, "Main Bot")
+	return ensureBotAdminWithMainBot(ctx, mainW.Client, channelID, botID, botUsername)
 }
 
-func tryEnsureBotViaUserbot(ctx context.Context, channelID, botID int64, botUsername string) (alreadyAdmin bool, err error) {
-	if UserBot == nil {
-		return false, errors.New("userbot is not initialized")
+// tryEnsureBotViaAnyUserbot iterates through all available live Userbot sessions,
+// skips userbots that are not in channelID, and uses whichever userbot IS in
+// channelID to add/promote @botUsername.
+func tryEnsureBotViaAnyUserbot(ctx context.Context, channelID, botID int64, botUsername string) (alreadyAdmin bool, accountNote string, err error) {
+	accounts := listLiveUserbotsFunc()
+	if len(accounts) == 0 {
+		return false, "", errors.New("No Userbot account is connected")
 	}
-	cl := UserBot.GetClient()
-	if cl == nil {
-		return false, errors.New("userbot account is not connected")
+
+	var inChatErrors []string
+	notInChatCount := 0
+
+	for _, acc := range accounts {
+		outcome := trySingleUserbotFunc(ctx, acc, channelID, botID, botUsername)
+		if outcome.AlreadyAdmin {
+			return true, acc.Label, nil
+		}
+		if outcome.Succeeded {
+			note := outcome.AccountNote
+			if note == "" {
+				note = acc.Label
+			}
+			return false, note, nil
+		}
+		if !outcome.InChat {
+			notInChatCount++
+			continue
+		}
+		if outcome.Err != nil {
+			inChatErrors = append(inChatErrors, outcome.Err.Error())
+		}
 	}
-	return ensureBotAdminWithClient(ctx, cl, channelID, botID, botUsername, "Userbot")
+
+	if len(inChatErrors) > 0 {
+		return false, "", errors.New(strings.Join(inChatErrors, "; "))
+	}
+	return false, "", fmt.Errorf("None of the %d connected Userbot session(s) are a member of this group/channel", notInChatCount)
 }
 
-// ensureBotAdminWithClient uses a given gotgproto MTProto client (Main Bot or Userbot)
-// to check whether botID is already an admin in channelID, and if not, attempts to
-// add/promote @botUsername as an admin.
-func ensureBotAdminWithClient(
+// humanizeTelegramSyncError translates raw MTProto RPC errors into clear, actionable reasons.
+func humanizeTelegramSyncError(actorName, botUsername string, err error) string {
+	if err == nil {
+		return ""
+	}
+	raw := err.Error()
+	up := strings.ToUpper(raw)
+	switch {
+	case strings.Contains(up, "CHAT_ADMIN_INVITE_REQUIRED"):
+		if actorName == "Main Bot" {
+			return fmt.Sprintf("Telegram does not allow a Bot (Main Bot) to add another bot (@%s) into a group/channel — only Userbot or manual admin add works.", botUsername)
+		}
+		return fmt.Sprintf("%s needs invite permission to add @%s to this chat.", actorName, botUsername)
+	case strings.Contains(up, "BOT_METHOD_INVALID") || strings.Contains(up, "USER_BOT"):
+		return fmt.Sprintf("Telegram blocks bots from inviting other bots (@%s) directly — requires Userbot or manual add.", botUsername)
+	case strings.Contains(up, "CHANNEL_INVALID") || strings.Contains(up, "CHANNEL_PRIVATE"):
+		return fmt.Sprintf("%s is not a member of this group/channel (chat not accessible).", actorName)
+	case strings.Contains(up, "CHAT_ADMIN_REQUIRED"):
+		return fmt.Sprintf("%s does not have Admin permission to add bots in this group/channel.", actorName)
+	case strings.Contains(up, "RIGHT_FORBIDDEN"):
+		return fmt.Sprintf("%s does not have enough admin permissions to promote @%s in this chat.", actorName, botUsername)
+	case strings.Contains(up, "BOTS_TOO_MUCH"):
+		return "Telegram limit reached: too many bots in this group/channel."
+	default:
+		return fmt.Sprintf("%s failed: %s", actorName, raw)
+	}
+}
+
+func ensureBotAdminWithMainBot(
 	ctx context.Context,
 	cl *gotgproto.Client,
 	channelID, botID int64,
-	botUsername, actorName string,
+	botUsername string,
 ) (alreadyAdmin bool, err error) {
 	if cl == nil {
-		return false, fmt.Errorf("%s client unavailable", actorName)
+		return false, errors.New("Main Bot client unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -357,24 +469,24 @@ func ensureBotAdminWithClient(
 	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	// Resolve InputChannel via PeerStorage first (has access_hash if cached), else ChannelsGetChannels.
-	inputChannel, err := resolveInputChannelForClient(opCtx, cl, channelID)
+	entry, err := resolveInputChannelForClient(opCtx, cl, channelID, false)
 	if err != nil {
-		return false, fmt.Errorf("%s could not access chat %d: %w", actorName, channelID, err)
+		return false, errors.New(humanizeTelegramSyncError("Main Bot", botUsername, err))
 	}
+	inputChannel := entry.Input
 
-	// 1. Check if target bot is already an admin/creator in this channel/group.
+	// 1. Check if target bot is already an admin/creator.
 	if isBotAlreadyAdmin(opCtx, cl, inputChannel, botID) {
 		return true, nil
 	}
 
-	// 2. Check our own admin status & rights in this channel/group.
+	// 2. Check Main Bot's own admin status & rights.
 	selfPart, err := cl.API().ChannelsGetParticipant(opCtx, &tg.ChannelsGetParticipantRequest{
 		Channel:     inputChannel,
 		Participant: &tg.InputPeerSelf{},
 	})
 	if err != nil {
-		return false, fmt.Errorf("%s is not a member/admin of this chat: %w", actorName, err)
+		return false, errors.New(humanizeTelegramSyncError("Main Bot", botUsername, err))
 	}
 
 	canAddAdmins := false
@@ -385,22 +497,22 @@ func ensureBotAdminWithClient(
 		canAddAdmins = p.AdminRights.AddAdmins
 	}
 	if !canAddAdmins {
-		return false, fmt.Errorf("%s does not have 'Add New Admins' permission in this chat", actorName)
+		return false, errors.New("Main Bot does not have 'Add New Admins' permission in this chat")
 	}
 
 	// 3. Resolve target bot username into InputUser.
 	protoCtx := cl.CreateContext()
 	botInfo, err := protoCtx.ResolveUsername(botUsername)
 	if err != nil {
-		return false, fmt.Errorf("%s could not resolve @%s: %w", actorName, botUsername, err)
+		return false, fmt.Errorf("Main Bot could not resolve @%s: %w", botUsername, err)
 	}
 	inputUser := botInfo.GetInputUser()
 	if inputUser == nil {
-		return false, fmt.Errorf("%s resolved @%s but got nil InputUser", actorName, botUsername)
+		return false, fmt.Errorf("Main Bot resolved @%s but got nil InputUser", botUsername)
 	}
 
-	// 4. Promote / add bot as admin.
-	adminReq := &tg.ChannelsEditAdminRequest{
+	// 4. Promote bot as admin (succeeds if bot is already a member of the group).
+	_, err = cl.API().ChannelsEditAdmin(opCtx, &tg.ChannelsEditAdminRequest{
 		Channel: inputChannel,
 		UserID:  inputUser,
 		AdminRights: tg.ChatAdminRights{
@@ -409,54 +521,316 @@ func ensureBotAdminWithClient(
 			DeleteMessages: true,
 		},
 		Rank: "worker",
-	}
-	_, err = cl.API().ChannelsEditAdmin(opCtx, adminReq)
+	})
 	if err != nil {
-		// In supergroups, Telegram may require inviting the bot before promoting.
-		if strings.Contains(strings.ToUpper(err.Error()), "USER_NOT_PARTICIPANT") {
-			_, invErr := cl.API().ChannelsInviteToChannel(opCtx, &tg.ChannelsInviteToChannelRequest{
-				Channel: inputChannel,
-				Users:   []tg.InputUserClass{inputUser},
-			})
-			if invErr == nil {
-				_, err = cl.API().ChannelsEditAdmin(opCtx, adminReq)
-			} else {
-				return false, fmt.Errorf("%s invite failed: %w", actorName, invErr)
-			}
-		}
-		if err != nil {
-			return false, fmt.Errorf("%s failed to add/promote @%s: %w", actorName, botUsername, err)
-		}
-	}
-
-	if Workers != nil && Workers.log != nil {
-		Workers.log.Info("Added/promoted streaming worker bot in course chat",
-			zap.String("actor", actorName),
-			zap.String("bot", botUsername),
-			zap.Int64("channel_id", channelID),
-		)
+		return false, errors.New(humanizeTelegramSyncError("Main Bot", botUsername, err))
 	}
 	return false, nil
 }
 
-func resolveInputChannelForClient(ctx context.Context, cl *gotgproto.Client, channelID int64) (*tg.InputChannel, error) {
+// ensureBotWithSingleUserbot attempts to add/promote @botUsername using ONE specific
+// userbot session. Supports:
+//  1. Userbot is Creator/Admin with AddAdmins -> directly adds & promotes @botUsername.
+//  2. Userbot has only normal user/member access (or Admin without AddAdmins):
+//     - In a Supergroup: tries ChannelsInviteToChannel to add @botUsername as a member,
+//       and immediately asks Main Bot to promote @botUsername to Admin!
+//     - In a Broadcast Channel: Telegram forbids non-admins from adding bots to channels,
+//       so returns a clear explanation so the caller can try the next userbot session.
+func ensureBotWithSingleUserbot(
+	ctx context.Context,
+	acc commands.LiveUserbotAccount,
+	channelID, botID int64,
+	botUsername string,
+) UserbotAttemptOutcome {
+	cl := acc.Client
+	if cl == nil {
+		return UserbotAttemptOutcome{InChat: false, Err: errors.New(acc.Label + " client unavailable")}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	// 1. Check if THIS userbot has access to channelID (via its own PeerStorage / MessagesGetDialogs cache)
+	entry, err := resolveInputChannelForClient(opCtx, cl, channelID, true)
+	if err != nil {
+		return UserbotAttemptOutcome{InChat: false, Err: errors.New(humanizeTelegramSyncError(acc.Label, botUsername, err))}
+	}
+	inputChannel := entry.Input
+
+	// 2. Check if @botUsername is already an admin in this chat.
+	if isBotAlreadyAdmin(opCtx, cl, inputChannel, botID) {
+		return UserbotAttemptOutcome{InChat: true, AlreadyAdmin: true, AccountNote: acc.Label}
+	}
+
+	// 3. Check THIS userbot's own participant role in this chat.
+	selfPart, err := cl.API().ChannelsGetParticipant(opCtx, &tg.ChannelsGetParticipantRequest{
+		Channel:     inputChannel,
+		Participant: &tg.InputPeerSelf{},
+	})
+	if err != nil {
+		return UserbotAttemptOutcome{InChat: false, Err: errors.New(humanizeTelegramSyncError(acc.Label, botUsername, err))}
+	}
+
+	canAddAdmins := false
+	switch p := selfPart.Participant.(type) {
+	case *tg.ChannelParticipantCreator:
+		canAddAdmins = true
+	case *tg.ChannelParticipantAdmin:
+		canAddAdmins = p.AdminRights.AddAdmins
+	}
+
+	// Resolve target bot username via this userbot
+	protoCtx := cl.CreateContext()
+	botInfo, err := protoCtx.ResolveUsername(botUsername)
+	if err != nil {
+		return UserbotAttemptOutcome{InChat: true, Err: fmt.Errorf("%s could not resolve @%s: %w", acc.Label, botUsername, err)}
+	}
+	inputUser := botInfo.GetInputUser()
+	if inputUser == nil {
+		return UserbotAttemptOutcome{InChat: true, Err: fmt.Errorf("%s resolved @%s but got nil InputUser", acc.Label, botUsername)}
+	}
+
+	// Case A: Userbot is Creator or Admin with AddAdmins -> add & promote directly!
+	if canAddAdmins {
+		adminReq := &tg.ChannelsEditAdminRequest{
+			Channel: inputChannel,
+			UserID:  inputUser,
+			AdminRights: tg.ChatAdminRights{
+				PostMessages:   true,
+				EditMessages:   true,
+				DeleteMessages: true,
+			},
+			Rank: "worker",
+		}
+		_, err = cl.API().ChannelsEditAdmin(opCtx, adminReq)
+		if err != nil {
+			upErr := strings.ToUpper(err.Error())
+			if strings.Contains(upErr, "USER_NOT_PARTICIPANT") || strings.Contains(upErr, "CHAT_ADMIN_INVITE_REQUIRED") {
+				_, invErr := cl.API().ChannelsInviteToChannel(opCtx, &tg.ChannelsInviteToChannelRequest{
+					Channel: inputChannel,
+					Users:   []tg.InputUserClass{inputUser},
+				})
+				if invErr == nil {
+					_, err = cl.API().ChannelsEditAdmin(opCtx, adminReq)
+				} else {
+					return UserbotAttemptOutcome{InChat: true, Err: errors.New(humanizeTelegramSyncError(acc.Label, botUsername, invErr))}
+				}
+			}
+		}
+		if err != nil {
+			return UserbotAttemptOutcome{InChat: true, Err: errors.New(humanizeTelegramSyncError(acc.Label, botUsername, err))}
+		}
+		if Workers != nil && Workers.log != nil {
+			Workers.log.Info("Added/promoted streaming worker bot via Userbot",
+				zap.String("userbot", acc.Label),
+				zap.String("bot", botUsername),
+				zap.Int64("channel_id", channelID),
+			)
+		}
+		return UserbotAttemptOutcome{InChat: true, Succeeded: true, AccountNote: acc.Label}
+	}
+
+	// Case B: Userbot has only normal user/member access (or Admin without AddAdmins).
+	// In a Broadcast Channel, Telegram strictly forbids non-admins from adding bots.
+	if entry.Broadcast {
+		return UserbotAttemptOutcome{
+			InChat: true,
+			Err:    fmt.Errorf("%s has only member/subscriber access in this Broadcast Channel — Telegram requires Admin ('Add New Admins') to add bots to channels", acc.Label),
+		}
+	}
+
+	// In a Supergroup: try inviting @botUsername as a member, then let Main Bot promote it!
+	_, invErr := cl.API().ChannelsInviteToChannel(opCtx, &tg.ChannelsInviteToChannelRequest{
+		Channel: inputChannel,
+		Users:   []tg.InputUserClass{inputUser},
+	})
+	if invErr != nil {
+		return UserbotAttemptOutcome{
+			InChat: true,
+			Err:    fmt.Errorf("%s has only member access and could not invite @%s to this group (%s)", acc.Label, botUsername, humanizeTelegramSyncError(acc.Label, botUsername, invErr)),
+		}
+	}
+
+	// Invite succeeded! Now try promoting @botUsername to Admin using Main Bot.
+	if mainW := GetMainBot(); mainW != nil && mainW.Client != nil {
+		if _, promErr := ensureBotAdminWithMainBot(opCtx, mainW.Client, channelID, botID, botUsername); promErr == nil {
+			return UserbotAttemptOutcome{
+				InChat:      true,
+				Succeeded:   true,
+				AccountNote: acc.Label + " (invited) + Main Bot (promoted to Admin)",
+			}
+		}
+	}
+
+	// Even if Main Bot couldn't promote, @botUsername is now a member of the supergroup!
+	return UserbotAttemptOutcome{
+		InChat:      true,
+		Succeeded:   true,
+		AccountNote: acc.Label + " (added as group member)",
+	}
+}
+
+type ubChanEntry struct {
+	Input     *tg.InputChannel
+	Broadcast bool
+}
+
+// Per-userbot cache of channel AccessHashes populated via MessagesGetDialogs.
+// Keyed by userbot UserID because Telegram AccessHash is strictly per-account!
+var (
+	ubChanCacheMu       sync.Mutex
+	ubChanCache         = map[int64]map[int64]ubChanEntry{}
+	ubChanCacheLoadedAt = map[int64]time.Time{}
+)
+
+func userbotCacheKey(cl *gotgproto.Client) int64 {
+	if cl != nil && cl.Self != nil && cl.Self.ID != 0 {
+		return cl.Self.ID
+	}
+	return 0
+}
+
+func warmUserbotChannelCache(ctx context.Context, cl *gotgproto.Client, forceRefresh bool) {
+	uid := userbotCacheKey(cl)
+	ubChanCacheMu.Lock()
+	if !forceRefresh && len(ubChanCache[uid]) > 0 && time.Since(ubChanCacheLoadedAt[uid]) < 2*time.Minute {
+		ubChanCacheMu.Unlock()
+		return
+	}
+	ubChanCacheMu.Unlock()
+
+	found := make(map[int64]ubChanEntry)
+	// Check both main dialogs (FolderID=0) and archived dialogs (FolderID=1)
+	for _, folderID := range []int{0, 1} {
+		var offDate, offID int
+		var offPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
+		for page := 0; page < 8; page++ {
+			pageCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			res, err := cl.API().MessagesGetDialogs(pageCtx, &tg.MessagesGetDialogsRequest{
+				FolderID:   folderID,
+				OffsetDate: offDate,
+				OffsetID:   offID,
+				OffsetPeer: offPeer,
+				Limit:      100,
+			})
+			cancel()
+			if err != nil {
+				break
+			}
+			mod, ok := res.AsModified()
+			if !ok {
+				break
+			}
+			chMap := make(map[int64]*tg.Channel)
+			for _, ch := range mod.GetChats() {
+				if cc, ok := ch.(*tg.Channel); ok && cc.ID != 0 {
+					chMap[cc.ID] = cc
+					if cc.AccessHash != 0 {
+						found[cc.ID] = ubChanEntry{
+							Input:     cc.AsInput(),
+							Broadcast: cc.Broadcast,
+						}
+					}
+				}
+			}
+			dialogs := mod.GetDialogs()
+			if len(dialogs) < 100 {
+				break
+			}
+			last, ok := dialogs[len(dialogs)-1].(*tg.Dialog)
+			if !ok {
+				break
+			}
+			advanced := false
+			for _, mc := range mod.GetMessages() {
+				var id, date int
+				switch m := mc.(type) {
+				case *tg.Message:
+					id, date = m.ID, m.Date
+				case *tg.MessageService:
+					id, date = m.ID, m.Date
+				default:
+					continue
+				}
+				if id != last.TopMessage {
+					continue
+				}
+				offID = id
+				offDate = date
+				switch p := last.Peer.(type) {
+				case *tg.PeerChannel:
+					if cc := chMap[p.ChannelID]; cc != nil {
+						offPeer = &tg.InputPeerChannel{ChannelID: cc.ID, AccessHash: cc.AccessHash}
+						advanced = true
+					}
+				case *tg.PeerChat:
+					offPeer = &tg.InputPeerChat{ChatID: p.ChatID}
+					advanced = true
+				case *tg.PeerUser:
+					offPeer = &tg.InputPeerUser{UserID: p.UserID}
+					advanced = true
+				}
+				break
+			}
+			if !advanced {
+				break
+			}
+		}
+	}
+
+	ubChanCacheMu.Lock()
+	if ubChanCache[uid] == nil {
+		ubChanCache[uid] = make(map[int64]ubChanEntry)
+	}
+	for k, v := range found {
+		ubChanCache[uid][k] = v
+	}
+	ubChanCacheLoadedAt[uid] = time.Now()
+	ubChanCacheMu.Unlock()
+}
+
+func resolveInputChannelForClient(ctx context.Context, cl *gotgproto.Client, channelID int64, isUserbot bool) (ubChanEntry, error) {
 	mtprotoID := normalizeMTProtoChannelID(channelID)
 
-	// Try PeerStorage cache first (preserves AccessHash).
+	// 1. For Userbot: check per-account MessagesGetDialogs cache first (has both AccessHash AND Broadcast flag!)
+	if isUserbot {
+		uid := userbotCacheKey(cl)
+		warmUserbotChannelCache(ctx, cl, false)
+		ubChanCacheMu.Lock()
+		cached, ok := ubChanCache[uid][mtprotoID]
+		ubChanCacheMu.Unlock()
+		if ok && cached.Input != nil && cached.Input.AccessHash != 0 {
+			return cached, nil
+		}
+		// One forced refresh in case the channel was joined recently
+		warmUserbotChannelCache(ctx, cl, true)
+		ubChanCacheMu.Lock()
+		cached, ok = ubChanCache[uid][mtprotoID]
+		ubChanCacheMu.Unlock()
+		if ok && cached.Input != nil && cached.Input.AccessHash != 0 {
+			return cached, nil
+		}
+	}
+
+	// 2. Try PeerStorage cache (ONLY if AccessHash != 0 — zero hash causes CHANNEL_INVALID).
 	if cl.PeerStorage != nil {
 		for _, candidate := range []int64{channelID, mtprotoID} {
 			if peer := cl.PeerStorage.GetInputPeerById(candidate); peer != nil {
-				if ch, ok := peer.(*tg.InputPeerChannel); ok && ch.ChannelID != 0 {
-					return &tg.InputChannel{
-						ChannelID:  ch.ChannelID,
-						AccessHash: ch.AccessHash,
+				if ch, ok := peer.(*tg.InputPeerChannel); ok && ch.ChannelID != 0 && ch.AccessHash != 0 {
+					return ubChanEntry{
+						Input: &tg.InputChannel{
+							ChannelID:  ch.ChannelID,
+							AccessHash: ch.AccessHash,
+						},
 					}, nil
 				}
 			}
 		}
 	}
 
-	// Fallback: ChannelsGetChannels with raw MTProto ID.
+	// 3. Fallback: ChannelsGetChannels with raw MTProto ID (works for bots on accessible chats).
 	channelInfos, err := cl.API().ChannelsGetChannels(
 		ctx,
 		[]tg.InputChannelClass{
@@ -464,16 +838,19 @@ func resolveInputChannelForClient(ctx context.Context, cl *gotgproto.Client, cha
 		},
 	)
 	if err != nil {
-		return nil, err
+		return ubChanEntry{}, err
 	}
 	if len(channelInfos.GetChats()) == 0 {
-		return nil, errors.New("channel not found")
+		return ubChanEntry{}, errors.New("CHANNEL_INVALID")
 	}
 	channelChat, ok := channelInfos.GetChats()[0].(*tg.Channel)
 	if !ok {
-		return nil, errors.New("chat is not a supergroup/channel")
+		return ubChanEntry{}, errors.New("chat is not a supergroup/channel")
 	}
-	return channelChat.AsInput(), nil
+	return ubChanEntry{
+		Input:     channelChat.AsInput(),
+		Broadcast: channelChat.Broadcast,
+	}, nil
 }
 
 func isBotAlreadyAdmin(ctx context.Context, cl *gotgproto.Client, inputChannel *tg.InputChannel, botID int64) bool {

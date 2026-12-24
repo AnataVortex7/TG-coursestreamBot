@@ -141,18 +141,25 @@ func runApp(cmd *cobra.Command, args []string) {
 		return out
 	}
 	commands.GetDownloadBotForChannel = func(ctx context.Context, channelID int64) (string, int64, error) {
-		if len(bot.Workers.Bots) == 0 {
+		workers := bot.GetWorkerOrder()
+		if len(workers) == 0 {
 			return "", 0, fmt.Errorf("no worker bots configured")
 		}
-		w := bot.GetNextWorker()
-		if w == nil || w.Client == nil {
-			return "", 0, fmt.Errorf("no worker available")
+		var lastErr error
+		for _, w := range workers {
+			if w == nil || w.Client == nil {
+				continue
+			}
+			inputChannel, err := utils.GetChannelPeer(ctx, w.Client.API(), w.Client.PeerStorage, channelID)
+			if err == nil {
+				return w.BotToken, inputChannel.AccessHash, nil
+			}
+			lastErr = err
 		}
-		inputChannel, err := utils.GetChannelPeer(ctx, w.Client.API(), w.Client.PeerStorage, channelID)
-		if err != nil {
-			return "", 0, err
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no worker available")
 		}
-		return w.BotToken, inputChannel.AccessHash, nil
+		return "", 0, lastErr
 	}
 	// Silent pre-download (/predownload) साठी — upload सुद्धा त्याच bot-pool
 	// मधून round-robin करतो (access_hash लागत नाही, फक्त token हवा).

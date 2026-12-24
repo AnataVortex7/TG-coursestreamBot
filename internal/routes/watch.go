@@ -10,6 +10,7 @@ import (
 	"EverythingSuckz/fsb/internal/utils"
 	workerreg "EverythingSuckz/fsb/internal/worker"
 	"EverythingSuckz/fsb/config"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -122,6 +123,63 @@ func genStreamKey() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// ── Resilient worker-bot file lookup with automatic fallback ──────────────────
+// Overridable in unit tests.
+var (
+	getStreamingWorkerOrder = bot.GetWorkerOrder
+	fetchFileFromChannelFn  = func(ctx context.Context, w *bot.Worker, messageID int, channelID int64) (*types.File, error) {
+		if channelID == 0 {
+			return utils.FileFromMessage(ctx, w.Client, messageID)
+		}
+		return utils.FileFromMessageInChannel(ctx, w.Client, messageID, channelID)
+	}
+)
+
+// fetchFileWithWorkerFallback tries active worker bots in round-robin order.
+// If a secondary streaming bot is not yet added/admin in a course channel, it
+// seamlessly falls back to the next bot in the pool (including Main Bot) so
+// lecture playback and PDFs never break.
+func fetchFileWithWorkerFallback(ctx context.Context, label string, messageID int, channelID int64) (*bot.Worker, *types.File, error) {
+	workers := getStreamingWorkerOrder()
+	if len(workers) == 0 {
+		return nil, nil, fmt.Errorf("no active streaming worker bots available")
+	}
+	var lastErr error
+	for i, w := range workers {
+		if w == nil {
+			continue
+		}
+		file, err := utils.TimeFuncWithResult(log, label, func() (*types.File, error) {
+			return fetchFileFromChannelFn(ctx, w, messageID, channelID)
+		})
+		if err == nil && file != nil {
+			return w, file, nil
+		}
+		if err == nil {
+			err = fmt.Errorf("empty file returned by worker")
+		}
+		lastErr = err
+		if i+1 < len(workers) && log != nil {
+			uname := ""
+			if w.Self != nil {
+				uname = "@" + w.Self.Username
+			}
+			log.Warn("streaming worker bot failed to load file — falling back to next bot",
+				zap.String("label", label),
+				zap.String("bot", uname),
+				zap.Int("worker_id", w.ID),
+				zap.Int64("channel_id", channelID),
+				zap.Int("message_id", messageID),
+				zap.Error(err),
+			)
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no usable streaming worker bot found")
+	}
+	return nil, nil, lastErr
 }
 
 // ── Route loader ──────────────────────────────────────────────────────────────
@@ -260,10 +318,7 @@ func handleWatch(c *gin.Context) {
 	if mediaType != "pdf" && mediaType != "image" {
 		workerBase := workerreg.Next()
 		if workerBase != "" {
-			botWorker := bot.GetNextWorker()
-			file, fileErr := utils.TimeFuncWithResult(log, "FileFromMessage(handleWatch-worker)", func() (*types.File, error) {
-				return utils.FileFromMessageInChannel(c, botWorker.Client, verified.MessageID, cachedFile.ChannelID)
-			})
+			botWorker, file, fileErr := fetchFileWithWorkerFallback(c, "FileFromMessage(handleWatch-worker)", verified.MessageID, cachedFile.ChannelID)
 			if fileErr != nil {
 				log.Warn("handleWatch: failed to fetch file for worker token — falling back to local stream", zap.Error(fileErr))
 			} else {
@@ -439,11 +494,8 @@ func handleWatchStream(c *gin.Context) {
 		zap.Int("messageID", verified.MessageID),
 	)
 
-	// 5. Local stream
-	worker := bot.GetNextWorker()
-	file, err := utils.TimeFuncWithResult(log, "FileFromMessage", func() (*types.File, error) {
-		return utils.FileFromMessageInChannel(c, worker.Client, verified.MessageID, cachedFile.ChannelID)
-	})
+	// 5. Local stream (with automatic fallback across active worker bots + Main Bot)
+	worker, file, err := fetchFileWithWorkerFallback(c, "FileFromMessage", verified.MessageID, cachedFile.ChannelID)
 	if err != nil {
 		c.HTML(http.StatusInternalServerError, "error.html", gin.H{"code": 500, "message": "Could not load file from Telegram."})
 		return
@@ -666,10 +718,7 @@ func handlePDFView(c *gin.Context) {
 		return
 	}
 
-	worker := bot.GetNextWorker()
-	file, err := utils.TimeFuncWithResult(log, "FileFromMessage(pdf-view)", func() (*types.File, error) {
-		return utils.FileFromMessageInChannel(c, worker.Client, verified.MessageID, cachedFile.ChannelID)
-	})
+	worker, file, err := fetchFileWithWorkerFallback(c, "FileFromMessage(pdf-view)", verified.MessageID, cachedFile.ChannelID)
 	if err != nil {
 		c.HTML(http.StatusInternalServerError, "error.html", gin.H{"code": 500, "message": "Could not load file from Telegram."})
 		return
@@ -741,10 +790,7 @@ func handlePDFDownload(c *gin.Context) {
 		return
 	}
 
-	worker := bot.GetNextWorker()
-	file, err := utils.TimeFuncWithResult(log, "FileFromMessage(pdf-download)", func() (*types.File, error) {
-		return utils.FileFromMessageInChannel(c, worker.Client, verified.MessageID, cachedFile.ChannelID)
-	})
+	worker, file, err := fetchFileWithWorkerFallback(c, "FileFromMessage(pdf-download)", verified.MessageID, cachedFile.ChannelID)
 	if err != nil {
 		c.HTML(http.StatusInternalServerError, "error.html", gin.H{"code": 500, "message": "Could not load file from Telegram."})
 		return

@@ -10,6 +10,7 @@ import (
 	workerreg "EverythingSuckz/fsb/internal/worker"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 // LoadWorkerAPI registers all worker-related routes.
@@ -125,12 +126,22 @@ func handleWorkerStreamCheck(c *gin.Context) {
 	// 3. Check against in-memory registry
 	val, exists := activeStreamKeys.Load(uid)
 	if !exists {
-		// No active stream registered for this user at all
+		// No active stream registered for this user at all (e.g. server restarted or old player tab)
+		if log != nil {
+			log.Info("stream-check: inactive (no active key in memory — server restarted or stale tab)",
+				zap.String("uid", uid),
+			)
+		}
 		c.JSON(http.StatusOK, gin.H{"active": false})
 		return
 	}
 
 	active := val.(string) == key
+	if !active && log != nil {
+		log.Info("stream-check: inactive (key replaced by newer lecture/tab)",
+			zap.String("uid", uid),
+		)
+	}
 	c.JSON(http.StatusOK, gin.H{"active": active})
 }
 
