@@ -28,54 +28,7 @@ func (m *command) LoadGHWorkers(d dispatcher.Dispatcher) {
 	}
 }
 
-func init() {
-	registerCmd(menuCmd{key: "ghstatus", label: "🐙 GitHub Workspaces Status", kind: kindView, fn: cmdGHStatus})
-	registerCmd(menuCmd{key: "ghon", label: "✅ GitHub Auto ON", kind: kindToggle, fn: cmdGHOn})
-	registerCmd(menuCmd{key: "ghoff", label: "⛔ GitHub Auto OFF", kind: kindToggle, fn: cmdGHOff})
-	registerCmd(menuCmd{key: "ghadd", label: "➕ Add GitHub Workspace", kind: kindFlow, fn: cmdGHAdd, steps: []cmdStep{
-		inputStep("📦 Repo टाका — `owner/repo` (उदा: `akshaym118/watermark-server`):"),
-		inputStep("🔑 त्या GitHub account चा token टाका (Actions + Contents write):\n⚠️ Add झाल्यावर हा message chat मधून delete करा."),
-	}})
-	registerCmd(menuCmd{key: "ghtoggle", label: "🎯 Select Workspaces (ON/OFF)", kind: kindFlow, fn: cmdGHToggle, steps: []cmdStep{
-		selectStep("🎯 Watermark साठी वापरायचा workspace — निवडा (ON↔OFF होईल):", ghListItems(false)),
-	}})
-	registerCmd(menuCmd{key: "ghdel", label: "🗑 Remove GitHub Workspace", kind: kindFlow, fn: cmdGHDel, steps: []cmdStep{
-		selectStep("🗑 कोणता workspace काढायचा?", ghListItems(false)),
-	}})
-	registerCmd(menuCmd{key: "ghstart", label: "▶️ GitHub Worker Start", kind: kindFlow, fn: cmdGHStart, steps: []cmdStep{
-		selectStep("▶️ कोणता start करायचा?", ghListItems(true)),
-	}})
-	registerCmd(menuCmd{key: "ghstop", label: "⏹ GitHub Worker Stop", kind: kindFlow, fn: cmdGHStop, steps: []cmdStep{
-		selectStep("⏹ कोणता stop करायचा?", ghListItems(true)),
-	}})
-	registerCmd(menuCmd{key: "ghrestartwait", label: "⏱ Restart Wait (min)", kind: kindFlow, fn: cmdGHRestartWait, steps: []cmdStep{
-		inputStep("⏱ Run limit नंतर किती मिनिटे थांबून restart करायचं? (1–240, default 20):"),
-	}})
-	registerCmd(menuCmd{key: "ghrunlimit", label: "⏳ Max Run Hours", kind: kindFlow, fn: cmdGHRunLimit, steps: []cmdStep{
-		inputStep("⏳ एका run ची कमाल वेळ तासांत (0.5–5.9, default 5):"),
-	}})
-	registerCmd(menuCmd{key: "ghparallel", label: "⚡ Parallel Workspaces", kind: kindFlow, fn: cmdGHParallel, steps: []cmdStep{
-		inputStep("⚡ एकाच वेळी किती workspaces (वेगळे accounts) चालवायचे? प्रत्येकाला GitHub चा पूर्ण runner मिळतो. (1–10, default 2):"),
-	}})
-	registerCmd(menuCmd{key: "ghidle", label: "💤 Idle Kill (min)", kind: kindFlow, fn: cmdGHIdle, steps: []cmdStep{
-		inputStep("💤 Jobs संपल्यावर किती मिनिटांनी workflow kill करायचा? (0 = लगेच, default 1):"),
-	}})
-	registerCmd(menuCmd{key: "ghwsdaily", label: "⏱ Workspace Daily Timer", kind: kindFlow, fn: cmdGHWsDaily, steps: []cmdStep{
-		selectStep("⏱ कोणत्या workspace चा daily timer बदलायचा?", ghListItems(false)),
-		inputStep("⏱ त्या workspace ने दिवसाला कमाल किती तास चालायचं? (0.5–24; `0` = default वापर):"),
-	}})
-	registerCmd(menuCmd{key: "ghdaily", label: "📅 Default Daily Hours (सगळ्यांसाठी)", kind: kindFlow, fn: cmdGHDaily, steps: []cmdStep{
-		inputStep("📅 प्रत्येक workspace ला दिवसाला कमाल किती तास? (0.5–24, default 10):"),
-	}})
-
-	for i := range categories {
-		if categories[i].key == "colab" {
-			categories[i].cmdKeys = append(categories[i].cmdKeys,
-				"ghstatus", "ghon", "ghoff", "ghadd", "ghtoggle", "ghstart", "ghstop",
-				"ghrestartwait", "ghparallel", "ghwsdaily", "ghidle", "ghrunlimit", "ghdaily", "ghdel")
-		}
-	}
-}
+// GitHub Actions workspace menu buttons removed from ☁️ Colab Worker menu.
 
 // ghListItems — select list. withAll=true → वर "सगळे" पर्याय.
 func ghListItems(withAll bool) func() ([]listItem, string, error) {

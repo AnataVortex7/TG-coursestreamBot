@@ -13,10 +13,16 @@ package routes
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
+	"EverythingSuckz/fsb/internal/bot"
+	"EverythingSuckz/fsb/internal/stream"
+	"EverythingSuckz/fsb/internal/types"
+	"EverythingSuckz/fsb/internal/utils"
 	"EverythingSuckz/fsb/internal/wmqueue"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +35,8 @@ func (e *allRoutes) LoadColabAPI(r *Route) {
 	r.Engine.POST("/api/colab/done", handleColabDone)
 	r.Engine.POST("/api/colab/failed", handleColabFailed)
 	r.Engine.GET("/api/colab/tempfile/:token", handleColabTempFile)
+	r.Engine.GET("/api/colab/jobfile/:job_id", handleColabJobFile)
+	r.Engine.HEAD("/api/colab/jobfile/:job_id", handleColabJobFile)
 	r.Engine.GET("/api/colab/status", handleColabStatus)
 
 	wmqueue.StartCleanupLoop()
@@ -79,8 +87,37 @@ func handleColabPoll(c *gin.Context) {
 	// caption / etc already aahe (WatermarkJob struct). API_ID/API_HASH हे
 	// Telethon client init साठी lagतात — env madhe je naava aahet tech vapra
 	// (he placeholder names aahet, Go config package madhe check kara).
+	// Per-worker download mode:
+	// - Old/default workers (no dl_mode or dl_mode=direct) keep direct Telegram download.
+	// - Workers requesting dl_mode=pipe get a Main Server HTTP stream URL (/api/colab/jobfile/:job_id)
+	//   so Main Server downloads/pipes the file over HTTP (with Range support) to that worker.
+	dlMode := strings.ToLower(strings.TrimSpace(c.Query("dl_mode")))
+	if dlMode == "" {
+		dlMode = strings.ToLower(strings.TrimSpace(c.GetHeader("X-Download-Mode")))
+	}
+	respJob := job
+	if dlMode == "pipe" && job.ChannelID != 0 && job.MsgID > 0 {
+		baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("KOYEB_URL")), "/")
+		if baseURL == "" && c.Request != nil && c.Request.Host != "" {
+			scheme := "https"
+			if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+				scheme = proto
+			} else if c.Request.TLS == nil {
+				scheme = "http"
+			}
+			baseURL = scheme + "://" + c.Request.Host
+		}
+		if baseURL != "" {
+			cp := *job
+			cp.FileURL = fmt.Sprintf("%s/api/colab/jobfile/%s", baseURL, job.JobID)
+			cp.DownloadBotToken = ""
+			cp.ChannelID = 0
+			cp.ChannelAccessHash = 0
+			respJob = &cp
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"job":      job,
+		"job":      respJob,
 		"api_id":   os.Getenv("API_ID"),
 		"api_hash": os.Getenv("API_HASH"),
 		"stop":     wmqueue.IsColabStopRequested(),
@@ -281,5 +318,57 @@ func handleColabStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"online":        wmqueue.IsColabOnline(),
 		"last_poll_ago": wmqueue.LastPollAgo(),
+	})
+}
+
+
+// ── GET/HEAD /api/colab/jobfile/:job_id ───────────────────────────────────────
+// Streams a watermark job's source Telegram file directly from Main Server over
+// HTTP (with Accept-Ranges / 206 Partial Content support) for workers running in
+// dl_mode=pipe. Uses zero disk on Main Server.
+func handleColabJobFile(c *gin.Context) {
+	if !colabSecretOK(c) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	jobID := strings.TrimSpace(c.Param("job_id"))
+	job, ok := wmqueue.Default.Get(jobID)
+	if !ok || job == nil || job.ChannelID == 0 || job.MsgID <= 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "job or source file not found"})
+		return
+	}
+
+	workers := bot.GetWorkerOrderForKey(job.WorkerID)
+	if len(workers) == 0 {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no telegram bot workers available"})
+		return
+	}
+
+	var chosen *bot.Worker
+	var file *types.File
+	var lastErr error
+	for _, w := range workers {
+		if w == nil || w.Client == nil {
+			continue
+		}
+		loaded, err := utils.FileFromMessageInChannel(c, w.Client, job.MsgID, job.ChannelID)
+		if err == nil && loaded != nil {
+			chosen = w
+			file = loaded
+			break
+		}
+		lastErr = err
+	}
+	if file == nil || chosen == nil {
+		errMsg := "failed to load source file from Telegram"
+		if lastErr != nil {
+			errMsg = errMsg + ": " + lastErr.Error()
+		}
+		c.JSON(http.StatusBadGateway, gin.H{"error": errMsg})
+		return
+	}
+
+	servePublicStream(c, c.Writer, c.Request, file, func(start, end int64) (io.ReadCloser, error) {
+		return stream.NewStreamPipe(c, chosen.Client, file.Location, start, end, log)
 	})
 }
