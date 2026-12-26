@@ -1507,6 +1507,16 @@ async function api(path, opts = {}) {
   });
 }
 
+async function readApiJson(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    const clean = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(`Server returned HTTP ${res.status} (non-JSON)${clean ? ': ' + clean : ''}`);
+  }
+}
+
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 async function doLogin() {
   const u = document.getElementById('loginUser').value.trim();
@@ -3194,14 +3204,24 @@ function toggleSbotTokenVis() {
 function renderStreamingBotSyncReport(sync, botUsername) {
   if (!sync) return '';
   const total = sync.total_groups || 0;
+  const uname = botUsername || sync.bot_username || '';
+  const missingList = (sync.results || []).filter(r => r.status === 'manual_required');
   let html = '';
-  if (sync.manual_action_required && sync.manual_message) {
+
+  if (missingList.length > 0) {
+    html += `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:12px 14px;border-radius:8px;margin-bottom:10px;font-size:13px;line-height:1.6">
+      <b>⚠️ @${esc(uname)} या ${missingList.length} channel(s) मध्ये add नाही — कृपया manually Admin म्हणून add करा:</b>
+      <ul style="margin:6px 0 0 18px;padding:0">
+        ${missingList.map(r => `<li><b>${esc(r.title || 'Unnamed Channel')}</b> (<code>${esc(String(r.channel_id))}</code>)</li>`).join('')}
+      </ul>
+    </div>`;
+  } else if (sync.manual_action_required && sync.manual_message) {
     html += `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:12px 14px;border-radius:8px;margin-bottom:10px;font-size:13px;line-height:1.5">
       <b>⚠️ Manual Add Required:</b><br>${esc(sync.manual_message)}
     </div>`;
   } else if (total > 0) {
     html += `<div style="background:#f0fdf4;border:1px solid #86efac;color:#166534;padding:10px 14px;border-radius:8px;margin-bottom:10px;font-size:13px">
-      ✅ <b>@${esc(botUsername || sync.bot_username || '')}</b> सर्व ${total} course group(s) मध्ये verified/added आहे!
+      ✅ <b>@${esc(uname)}</b> सर्व ${total} course group(s) मध्ये verified/added आहे!
       (Already Admin: ${sync.already_admin || 0}, Main Bot: ${sync.added_by_main_bot || 0}, Userbot Fallback: ${sync.added_by_userbot || 0})
     </div>`;
   } else {
@@ -3211,12 +3231,19 @@ function renderStreamingBotSyncReport(sync, botUsername) {
   }
 
   if (sync.results && sync.results.length > 0) {
+    // Show missing/manual-required channels first so admin sees them immediately
+    const ordered = [...sync.results].sort((a, b) => {
+      const am = a.status === 'manual_required' ? 0 : 1;
+      const bm = b.status === 'manual_required' ? 0 : 1;
+      return am - bm;
+    });
     html += '<div class="table-wrap"><table><thead><tr>' +
-      '<th>Course / Group</th><th>Chat ID</th><th>Result</th><th>Details</th>' +
+      '<th>Course / Channel Name</th><th>Chat ID</th><th>Status</th><th>Details</th>' +
       '</tr></thead><tbody>';
-    for (const r of sync.results) {
+    for (const r of ordered) {
       let badge = '';
       let detail = '';
+      const isMissing = r.status === 'manual_required';
       if (r.status === 'already_admin') {
         badge = '<span style="color:#16a34a;font-weight:600;font-size:12px">✅ Already Admin</span>';
       } else if (r.status === 'added_by_main_bot') {
@@ -3226,14 +3253,14 @@ function renderStreamingBotSyncReport(sync, botUsername) {
         badge = `<span style="color:#2563eb;font-weight:600;font-size:12px">🔁 Added${via}</span>`;
         if (r.main_bot_error) detail = 'Main Bot: ' + r.main_bot_error;
       } else {
-        badge = '<span style="color:#dc2626;font-weight:700;font-size:12px">⚠️ Add Manually</span>';
+        badge = '<span style="color:#dc2626;font-weight:700;font-size:12px">❌ Not Added (Add Manually)</span>';
         const parts = [];
         if (r.manual_instruction) parts.push(r.manual_instruction);
         if (r.main_bot_error) parts.push('Main Bot: ' + r.main_bot_error);
         if (r.userbot_error) parts.push('Userbot: ' + r.userbot_error);
         detail = parts.join(' | ');
       }
-      html += `<tr>
+      html += `<tr${isMissing ? ' style="background:#fff5f5"' : ''}>
         <td style="font-size:12px;font-weight:600">${esc(r.title)}</td>
         <td style="font-size:11px;color:#666"><code>${esc(String(r.channel_id))}</code></td>
         <td>${badge}</td>
@@ -3245,13 +3272,89 @@ function renderStreamingBotSyncReport(sync, botUsername) {
   return html;
 }
 
+let sbotSyncPollTimer = null;
+
+function stopStreamingBotSyncPoll() {
+  if (sbotSyncPollTimer) {
+    clearTimeout(sbotSyncPollTimer);
+    sbotSyncPollTimer = null;
+  }
+}
+
+async function pollStreamingBotSyncStatus(botId, username, attempts = 0) {
+  stopStreamingBotSyncPoll();
+  const report = document.getElementById('sbot-sync-report');
+  const msg = document.getElementById('sbot-add-msg');
+  if (attempts > 100) {
+    if (msg) {
+      msg.textContent = `⚠️ @${username} चा course sync अजून चालू आहे — थोड्या वेळाने 🔄 Sync वर क्लिक करून status पहा.`;
+      msg.style.color = '#d97706';
+    }
+    return;
+  }
+  try {
+    const res = await api('/streaming-bots/sync-status?bot_id=' + encodeURIComponent(botId));
+    const d = await readApiJson(res);
+    if (!d.ok) {
+      if (msg) { msg.textContent = '❌ Sync status check failed: ' + (d.error || 'Error'); msg.style.color = '#dc2626'; }
+      return;
+    }
+    if (d.running) {
+      if (msg) {
+        msg.textContent = `⏳ @${username} ला सर्व course channels मध्ये check/add करत आहे... (${attempts * 2}s)`;
+        msg.style.color = '#2563eb';
+      }
+      sbotSyncPollTimer = setTimeout(() => pollStreamingBotSyncStatus(botId, username, attempts + 1), 2000);
+      return;
+    }
+    const st = d.status || {};
+    if (st.error) {
+      if (msg) { msg.textContent = `⚠️ @${username} sync error: ${st.error}`; msg.style.color = '#dc2626'; }
+      if (report) {
+        report.innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:10px 12px;border-radius:8px;font-size:12px">⚠️ Course group sync error: ${esc(st.error)}. Please add @${esc(username)} manually as Admin to your course groups.</div>`;
+      }
+    } else if (st.summary) {
+      const missingCount = st.summary.manual_required || 0;
+      if (msg) {
+        if (missingCount > 0) {
+          msg.textContent = `⚠️ @${username} sync पूर्ण — ${missingCount} channel(s) मध्ये manually add करावे लागेल (खाली यादी पहा).`;
+          msg.style.color = '#dc2626';
+        } else {
+          msg.textContent = `✅ @${username} सर्व course channels मध्ये ready आहे!`;
+          msg.style.color = '#16a34a';
+        }
+      }
+      if (report) {
+        report.innerHTML = renderStreamingBotSyncReport(st.summary, username);
+      }
+    }
+    loadStreamingBots();
+  } catch (e) {
+    if (msg) { msg.textContent = '❌ ' + e.message; msg.style.color = '#dc2626'; }
+  }
+}
+
+async function viewStreamingBotMissingReport(botId, username) {
+  const report = document.getElementById('sbot-sync-report');
+  try {
+    const res = await api('/streaming-bots/sync-status?bot_id=' + encodeURIComponent(botId));
+    const d = await readApiJson(res);
+    if (d.ok && d.status && d.status.summary && report) {
+      report.innerHTML = renderStreamingBotSyncReport(d.status.summary, username);
+      report.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  } catch (e) {
+    alert('❌ ' + e.message);
+  }
+}
+
 async function loadStreamingBots() {
   const box = document.getElementById('sbots-list');
   if (!box) return;
   box.innerHTML = '<div class="loading">⏳ Loading...</div>';
   try {
     const res = await api('/streaming-bots/list');
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok || !d.bots || d.bots.length === 0) {
       box.innerHTML = '<div style="padding:20px;color:#888;text-align:center">कोणताही streaming bot नाही.</div>';
       return;
@@ -3284,6 +3387,10 @@ async function loadStreamingBots() {
       if (isInvalid) {
         statusBadge = `<span style="color:#dc2626;font-size:12px;font-weight:700">❌ Invalid Token</span>` +
           (b.last_error ? `<div style="font-size:10px;color:#b91c1c;margin-top:2px;max-width:190px;word-break:break-word">${esc(b.last_error)}</div>` : '');
+      } else if (b.sync_running) {
+        statusBadge += '<div style="font-size:11px;color:#2563eb;margin-top:2px">⏳ Checking channels...</div>';
+      } else if (b.missing_channels && b.missing_channels.length > 0) {
+        statusBadge += `<div style="font-size:11px;color:#dc2626;margin-top:3px;max-width:220px;line-height:1.35">⚠️ Not added in (${b.missing_channels.length}): <b>${esc(b.missing_channels.join(', '))}</b> <a href="javascript:void(0)" onclick="viewStreamingBotMissingReport(${b.bot_id}, ${jsq(b.username)})" style="color:#1d4ed8;text-decoration:underline">Details</a></div>`;
       }
       let actions = '';
       if (!b.is_default && !isInvalid) {
@@ -3331,7 +3438,7 @@ async function checkStreamingBots(botId) {
       method: 'POST',
       body: JSON.stringify(botId ? { bot_id: botId } : {})
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) {
       if (msg) { msg.textContent = '❌ Check failed: ' + (d.error || 'Error'); msg.style.color = '#dc2626'; }
     } else if (d.invalid_count > 0) {
@@ -3358,7 +3465,7 @@ async function removeAllInvalidStreamingBots() {
   if (!confirm('सर्व invalid/revoked streaming bot tokens permanently remove करायचे?')) return;
   try {
     const res = await api('/streaming-bots/remove-invalid', { method: 'DELETE' });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) { alert('❌ ' + (d.error || 'Error')); return; }
     toast(`🧹 Removed ${d.removed_count || 0} invalid token(s)`);
     loadStreamingBots();
@@ -3376,33 +3483,41 @@ async function addStreamingBot() {
   if (!tok) { msg.textContent = '❌ Bot token टाका'; msg.style.color = '#dc2626'; return; }
 
   btn.disabled = true;
-  msg.textContent = '⏳ Bot token verify करत आहे, streaming pool मध्ये start करत आहे, आणि सर्व course groups मध्ये add करत आहे...';
+  msg.textContent = '⏳ Bot token verify करत आहे आणि streaming/colab pool मध्ये start करत आहे...';
   msg.style.color = '#666';
   report.innerHTML = '';
 
   try {
     const res = await api('/streaming-bots/add', {
       method: 'POST',
-      body: JSON.stringify({ bot_token: tok, auto_add_courses: true })
+      body: JSON.stringify({ bot_token: tok, auto_add_courses: true, async_sync: true })
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) {
       msg.textContent = '❌ ' + (d.error || 'Error');
       msg.style.color = '#dc2626';
       btn.disabled = false;
       return;
     }
-    const uname = d.bot && d.bot.username ? '@' + d.bot.username : 'Bot';
+    const rawUsername = d.bot && d.bot.username ? d.bot.username : '';
+    const uname = rawUsername ? '@' + rawUsername : 'Bot';
     const fname = d.bot && d.bot.first_name ? ' (' + d.bot.first_name + ')' : '';
-    msg.textContent = `✅ Verified ${uname}${fname} — permanently saved & active for streaming!`;
-    msg.style.color = '#16a34a';
     input.value = '';
-    if (d.sync) {
-      report.innerHTML = renderStreamingBotSyncReport(d.sync, d.bot ? d.bot.username : '');
-    } else if (d.sync_error) {
-      report.innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:10px 12px;border-radius:8px;font-size:12px">⚠️ Course group sync error: ${esc(d.sync_error)}. Please add ${esc(uname)} manually as Admin to your course groups.</div>`;
-    }
     loadStreamingBots();
+
+    if (d.sync_running && d.bot && d.bot.bot_id) {
+      msg.textContent = `✅ Verified ${uname}${fname} — saved & active! ⏳ आता सर्व course channels check/sync करत आहे...`;
+      msg.style.color = '#16a34a';
+      pollStreamingBotSyncStatus(d.bot.bot_id, rawUsername || 'Bot', 0);
+    } else {
+      msg.textContent = `✅ Verified ${uname}${fname} — permanently saved & active for streaming & Colab!`;
+      msg.style.color = '#16a34a';
+      if (d.sync) {
+        report.innerHTML = renderStreamingBotSyncReport(d.sync, rawUsername);
+      } else if (d.sync_error) {
+        report.innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:10px 12px;border-radius:8px;font-size:12px">⚠️ Course group sync error: ${esc(d.sync_error)}. Please add ${esc(uname)} manually as Admin to your course groups.</div>`;
+      }
+    }
   } catch (e) {
     msg.textContent = '❌ ' + e.message;
     msg.style.color = '#dc2626';
@@ -3413,23 +3528,28 @@ async function addStreamingBot() {
 async function syncStreamingBot(botId, username) {
   const report = document.getElementById('sbot-sync-report');
   const msg = document.getElementById('sbot-add-msg');
-  msg.textContent = `⏳ @${username} ला सर्व course groups मध्ये check/add करत आहे (Main Bot → Userbot fallback)...`;
+  msg.textContent = `⏳ @${username} ला सर्व course channels मध्ये check/add करत आहे (Main Bot → Userbot fallback)...`;
   msg.style.color = '#666';
   report.innerHTML = '';
   try {
     const res = await api('/streaming-bots/sync', {
       method: 'POST',
-      body: JSON.stringify({ bot_id: botId })
+      body: JSON.stringify({ bot_id: botId, async_sync: true })
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) {
       msg.textContent = '❌ Sync failed: ' + (d.error || 'Error');
       msg.style.color = '#dc2626';
       return;
     }
+    if (d.sync_running) {
+      pollStreamingBotSyncStatus(botId, username, 0);
+      return;
+    }
     msg.textContent = `✅ Sync complete for @${username}`;
     msg.style.color = '#16a34a';
     report.innerHTML = renderStreamingBotSyncReport(d.sync, username);
+    loadStreamingBots();
   } catch (e) {
     msg.textContent = '❌ ' + e.message;
     msg.style.color = '#dc2626';
@@ -3443,7 +3563,7 @@ async function removeStreamingBot(botId, username) {
       method: 'DELETE',
       body: JSON.stringify({ bot_id: botId })
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) { alert('❌ ' + (d.error || 'Error')); return; }
     toast(`🗑 @${username} removed from streaming pool`);
     loadStreamingBots();

@@ -11,9 +11,11 @@
 package routes
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"EverythingSuckz/fsb/internal/wmqueue"
 
@@ -61,6 +63,16 @@ func handleColabPoll(c *gin.Context) {
 	if job == nil {
 		c.JSON(http.StatusOK, gin.H{"job": nil, "stop": wmqueue.IsColabStopRequested()})
 		return
+	}
+	// Assign a consistent sticky bot token per Colab worker_id so each worker
+	// maintains a stable Telegram session without constantly switching tokens.
+	if workerID != "" && wmqueue.ResolveWorkerTokens != nil {
+		resCtx, resCancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+		assign := wmqueue.ResolveWorkerTokens(resCtx, workerID, job.ChannelID, job.LogChatID, job.LogOnly)
+		resCancel()
+		if updated := wmqueue.Default.ApplyWorkerTokens(job.JobID, assign); updated != nil {
+			job = updated
+		}
 	}
 	// Colab ne processed file directly Telethon (MTProto, bot_token login) ne
 	// target chat la pathvaycha aahe — job मध्ये send_to_chat_id / bot_token /

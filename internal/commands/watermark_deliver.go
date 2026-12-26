@@ -171,7 +171,21 @@ func deliverViaColab(
 		}
 	}
 
+	// Private user delivery (silent == false) ALWAYS uses Main Bot (BOT_TOKEN) for upload.
+	// Silent pre-download (silent == true) can use any available pool bot token for upload
+	// (and when a Colab worker polls this job, wmqueue.ResolveWorkerTokens will also stick
+	// it to that worker's dedicated bot token + matching logAccessHash).
 	uploadBotToken := os.Getenv("BOT_TOKEN")
+	if silent && GetNextUploadBotToken != nil {
+		if tok, uErr := GetNextUploadBotToken(); uErr == nil && tok != "" {
+			uploadBotToken = tok
+			// Reset main-bot logAccessHash if upload token differs; ResolveWorkerTokens
+			// will resolve the exact access_hash for the assigned bot at poll time.
+			if tok != os.Getenv("BOT_TOKEN") {
+				logAccessHash = 0
+			}
+		}
+	}
 
 	editProgress("📤 Uploading...\n☁️ पाठवत आहोत...")
 

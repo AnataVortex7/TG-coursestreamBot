@@ -390,3 +390,162 @@ func TestStreamingBotFullMockLifecycle(t *testing.T) {
 		t.Fatalf("Step 9 expected empty DB and only Main Bot in pool, got db=%d pool=%d", len(mockDB), len(bot.Workers.ListSnapshot()))
 	}
 }
+
+func TestStreamingBotAsyncSyncAndMissingChannels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	origWorkers := bot.Workers
+	origListDB := sbotListDB
+	origGetDB := sbotGetByIDDB
+	origUpsertDB := sbotUpsertDB
+	origVerify := sbotVerifyToken
+	origEnsure := sbotEnsureCourses
+	origAddPool := sbotAddToPool
+	defer func() {
+		bot.Workers = origWorkers
+		sbotListDB = origListDB
+		sbotGetByIDDB = origGetDB
+		sbotUpsertDB = origUpsertDB
+		sbotVerifyToken = origVerify
+		sbotEnsureCourses = origEnsure
+		sbotAddToPool = origAddPool
+		sbotSyncMu.Lock()
+		sbotSyncStates = map[int64]*streamingBotSyncState{}
+		sbotSyncMu.Unlock()
+	}()
+
+	bot.Workers = &bot.BotWorkers{
+		Bots: []*bot.Worker{
+			{ID: 1, Client: &gotgproto.Client{}, Self: &tg.User{ID: 777001000, Username: "MainCourseBot"}, BotToken: "777001000:AAHmainTokenSecret1234567890", IsDefault: true, AddedBy: "main"},
+		},
+	}
+
+	var dbMu sync.Mutex
+	mockDB := map[int64]*db.StreamingBot{}
+	sbotListDB = func() ([]*db.StreamingBot, error) {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		var out []*db.StreamingBot
+		for _, b := range mockDB {
+			cp := *b
+			out = append(out, &cp)
+		}
+		return out, nil
+	}
+	sbotGetByIDDB = func(id int64) (*db.StreamingBot, error) {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		if b, ok := mockDB[id]; ok {
+			cp := *b
+			return &cp, nil
+		}
+		return nil, nil
+	}
+	sbotUpsertDB = func(b *db.StreamingBot) error {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		cp := *b
+		mockDB[b.BotID] = &cp
+		return nil
+	}
+	sbotVerifyToken = func(ctx context.Context, tok string) (*bot.VerifiedBotInfo, error) {
+		return &bot.VerifiedBotInfo{BotID: 333333333, Username: "AsyncStreamBot", FirstName: "Async Bot"}, nil
+	}
+	sbotAddToPool = func(tok, source string) (*bot.Worker, error) {
+		w := &bot.Worker{ID: 2, Client: &gotgproto.Client{}, Self: &tg.User{ID: 333333333, Username: "AsyncStreamBot", FirstName: "Async Bot"}, BotToken: tok, AddedBy: source}
+		bot.Workers.Bots = append(bot.Workers.Bots, w)
+		return w, nil
+	}
+	sbotEnsureCourses = func(ctx context.Context, botID int64, botUsername string) (*bot.CourseSyncSummary, error) {
+		time.Sleep(40 * time.Millisecond)
+		return &bot.CourseSyncSummary{
+			BotID:                botID,
+			BotUsername:          botUsername,
+			TotalGroups:          3,
+			AlreadyAdmin:         1,
+			ManualRequired:       2,
+			ManualActionRequired: true,
+			Results: []bot.CourseGroupSyncResult{
+				{ChannelID: -100101, Title: "History Batch", Status: bot.SyncStatusAlreadyAdmin},
+				{ChannelID: -100102, Title: "Polity Batch", Status: bot.SyncStatusManualRequired, ManualInstruction: "Add manually"},
+				{ChannelID: -100103, Title: "Science Batch", Status: bot.SyncStatusManualRequired, ManualInstruction: "Add manually"},
+			},
+		}, nil
+	}
+
+	r := gin.New()
+	r.GET("/list", handleAdminStreamingBotList)
+	r.POST("/add", handleAdminStreamingBotAdd)
+	r.GET("/sync-status", handleAdminStreamingBotSyncStatus)
+
+	// 1. Add with async_sync: true returns 200 OK immediately with sync_running: true
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/add", bytes.NewBufferString(`{"bot_token":"333333333:AAHasyncBotSecretToken1234567","auto_add_courses":true,"async_sync":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("async add failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var addResp struct {
+		OK          bool `json:"ok"`
+		SyncRunning bool `json:"sync_running"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &addResp); err != nil || !addResp.OK || !addResp.SyncRunning {
+		t.Fatalf("expected ok=true, sync_running=true, got %s", rec.Body.String())
+	}
+
+	// 2. Poll /sync-status until background sync completes
+	var done bool
+	for i := 0; i < 30; i++ {
+		stRec := httptest.NewRecorder()
+		stReq := httptest.NewRequest(http.MethodGet, "/sync-status?bot_id=333333333", nil)
+		r.ServeHTTP(stRec, stReq)
+		var stResp struct {
+			OK      bool                   `json:"ok"`
+			Running bool                   `json:"running"`
+			Status  *streamingBotSyncState `json:"status"`
+		}
+		if err := json.Unmarshal(stRec.Body.Bytes(), &stResp); err != nil || !stResp.OK {
+			t.Fatalf("sync-status error: %v %s", err, stRec.Body.String())
+		}
+		if !stResp.Running && stResp.Status != nil && stResp.Status.Summary != nil {
+			if stResp.Status.Summary.ManualRequired != 2 {
+				t.Fatalf("expected 2 missing channels, got %d", stResp.Status.Summary.ManualRequired)
+			}
+			done = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !done {
+		t.Fatal("async course sync did not complete in time")
+	}
+
+	// 3. GET /list now surfaces missing_channels with exact channel names for the bot
+	listRec := httptest.NewRecorder()
+	listReq := httptest.NewRequest(http.MethodGet, "/list", nil)
+	r.ServeHTTP(listRec, listReq)
+	var listResp struct {
+		OK   bool               `json:"ok"`
+		Bots []streamingBotView `json:"bots"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil || !listResp.OK {
+		t.Fatalf("list error: %v", err)
+	}
+	found := false
+	for _, b := range listResp.Bots {
+		if b.BotID == 333333333 {
+			found = true
+			if b.MissingCount != 2 || len(b.MissingChannels) != 2 {
+				t.Fatalf("expected 2 missing_channels on bot view, got %+v", b)
+			}
+			joined := strings.Join(b.MissingChannels, ",")
+			if !strings.Contains(joined, "Polity Batch") || !strings.Contains(joined, "Science Batch") {
+				t.Fatalf("missing channel names not shown: %s", joined)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("added bot not found in /list")
+	}
+}

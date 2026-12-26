@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"EverythingSuckz/fsb/config"
@@ -27,19 +29,124 @@ var (
 	sbotAddToPool       = func(token, source string) (*bot.Worker, error) { return bot.Workers.AddWithSource(token, source) }
 )
 
+// streamingBotSyncState tracks the latest background/sync course-group check for a bot
+// so the Admin Panel never times out on slow HTTP proxies and always shows which
+// course channels the bot is NOT added to (with exact channel names).
+type streamingBotSyncState struct {
+	BotID       int64                  `json:"bot_id"`
+	Username    string                 `json:"username"`
+	Running     bool                   `json:"running"`
+	StartedAt   string                 `json:"started_at,omitempty"`
+	CompletedAt string                 `json:"completed_at,omitempty"`
+	Summary     *bot.CourseSyncSummary `json:"summary,omitempty"`
+	Error       string                 `json:"error,omitempty"`
+}
+
+var (
+	sbotSyncMu     sync.Mutex
+	sbotSyncStates = map[int64]*streamingBotSyncState{}
+)
+
+func getSyncStateSnapshot(botID int64) *streamingBotSyncState {
+	sbotSyncMu.Lock()
+	defer sbotSyncMu.Unlock()
+	st, ok := sbotSyncStates[botID]
+	if !ok || st == nil {
+		return nil
+	}
+	cp := *st
+	return &cp
+}
+
+func saveSyncResult(botID int64, username string, summary *bot.CourseSyncSummary, errMsg string) {
+	now := time.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	sbotSyncMu.Lock()
+	defer sbotSyncMu.Unlock()
+	started := now
+	if prev, ok := sbotSyncStates[botID]; ok && prev != nil && prev.StartedAt != "" {
+		started = prev.StartedAt
+	}
+	sbotSyncStates[botID] = &streamingBotSyncState{
+		BotID:       botID,
+		Username:    username,
+		Running:     false,
+		StartedAt:   started,
+		CompletedAt: now,
+		Summary:     summary,
+		Error:       errMsg,
+	}
+}
+
+func startAsyncCourseSync(botID int64, username string) {
+	now := time.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	sbotSyncMu.Lock()
+	if prev, ok := sbotSyncStates[botID]; ok && prev != nil && prev.Running {
+		sbotSyncMu.Unlock()
+		return
+	}
+	sbotSyncStates[botID] = &streamingBotSyncState{
+		BotID:     botID,
+		Username:  username,
+		Running:   true,
+		StartedAt: now,
+	}
+	sbotSyncMu.Unlock()
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				saveSyncResult(botID, username, nil, fmt.Sprintf("course sync panic: %v", r))
+			}
+		}()
+		syncCtx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+		defer cancel()
+		summary, err := sbotEnsureCourses(syncCtx, botID, username)
+		if err != nil {
+			saveSyncResult(botID, username, nil, err.Error())
+			return
+		}
+		saveSyncResult(botID, username, summary, "")
+	}()
+}
+
+func extractMissingChannels(st *streamingBotSyncState) (running bool, missing []string) {
+	if st == nil {
+		return false, nil
+	}
+	if st.Running {
+		return true, nil
+	}
+	if st.Summary == nil {
+		return false, nil
+	}
+	for _, r := range st.Summary.Results {
+		if r.Status == bot.SyncStatusManualRequired {
+			name := strings.TrimSpace(r.Title)
+			if name == "" {
+				name = fmt.Sprintf("Chat %d", r.ChannelID)
+			}
+			missing = append(missing, fmt.Sprintf("%s (%d)", name, r.ChannelID))
+		}
+	}
+	return false, missing
+}
+
 type streamingBotView struct {
-	BotID         int64  `json:"bot_id"`
-	Username      string `json:"username"`
-	FirstName     string `json:"first_name"`
-	MaskedToken   string `json:"masked_token"`
-	Source        string `json:"source"` // "main" | "env" | "admin"
-	IsDefault     bool   `json:"is_default"`
-	Online        bool   `json:"online"`
-	TokenStatus   string `json:"token_status,omitempty"` // "valid" | "invalid" | ""
-	LastError     string `json:"last_error,omitempty"`
-	LastCheckedAt string `json:"last_checked_at,omitempty"`
-	CanRemove     bool   `json:"can_remove"`
-	AddedAt       string `json:"added_at,omitempty"`
+	BotID           int64    `json:"bot_id"`
+	Username        string   `json:"username"`
+	FirstName       string   `json:"first_name"`
+	MaskedToken     string   `json:"masked_token"`
+	Source          string   `json:"source"` // "main" | "env" | "admin"
+	IsDefault       bool     `json:"is_default"`
+	Online          bool     `json:"online"`
+	TokenStatus     string   `json:"token_status,omitempty"` // "valid" | "invalid" | ""
+	LastError       string   `json:"last_error,omitempty"`
+	LastCheckedAt   string   `json:"last_checked_at,omitempty"`
+	CanRemove       bool     `json:"can_remove"`
+	AddedAt         string   `json:"added_at,omitempty"`
+	SyncRunning     bool     `json:"sync_running,omitempty"`
+	MissingChannels []string `json:"missing_channels,omitempty"`
+	MissingCount    int      `json:"missing_count,omitempty"`
 }
 
 // GET /api/admin/streaming-bots/list
@@ -147,11 +254,17 @@ func handleAdminStreamingBotList(c *gin.Context) {
 
 	activeCount := 0
 	invalidCount := 0
-	for _, item := range out {
-		if item.Online {
+	for i := range out {
+		if st := getSyncStateSnapshot(out[i].BotID); st != nil {
+			running, missing := extractMissingChannels(st)
+			out[i].SyncRunning = running
+			out[i].MissingChannels = missing
+			out[i].MissingCount = len(missing)
+		}
+		if out[i].Online {
 			activeCount++
 		}
-		if item.TokenStatus == db.TokenStatusInvalid {
+		if out[i].TokenStatus == db.TokenStatusInvalid {
 			invalidCount++
 		}
 	}
@@ -171,6 +284,7 @@ func handleAdminStreamingBotList(c *gin.Context) {
 type streamingBotAddRequest struct {
 	BotToken       string `json:"bot_token" binding:"required"`
 	AutoAddCourses *bool  `json:"auto_add_courses"`
+	AsyncSync      bool   `json:"async_sync"`
 }
 
 func handleAdminStreamingBotAdd(c *gin.Context) {
@@ -272,14 +386,24 @@ func handleAdminStreamingBotAdd(c *gin.Context) {
 
 	var syncSummary *bot.CourseSyncSummary
 	var syncErrMsg string
+	syncRunning := false
 	if autoAdd {
-		syncCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		s, syncErr := sbotEnsureCourses(syncCtx, verified.BotID, verified.Username)
-		if syncErr != nil {
-			syncErrMsg = syncErr.Error()
+		if req.AsyncSync {
+			// Run course group verification/add in background so HTTP response
+			// returns immediately without hitting reverse-proxy 502/504 timeouts.
+			startAsyncCourseSync(verified.BotID, verified.Username)
+			syncRunning = true
 		} else {
-			syncSummary = s
+			syncCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			s, syncErr := sbotEnsureCourses(syncCtx, verified.BotID, verified.Username)
+			if syncErr != nil {
+				syncErrMsg = syncErr.Error()
+				saveSyncResult(verified.BotID, verified.Username, nil, syncErrMsg)
+			} else {
+				syncSummary = s
+				saveSyncResult(verified.BotID, verified.Username, s, "")
+			}
 		}
 	}
 
@@ -296,9 +420,11 @@ func handleAdminStreamingBotAdd(c *gin.Context) {
 			TokenStatus: db.TokenStatusValid,
 			CanRemove:   true,
 			AddedAt:     time.Now().UTC().Format("2006-01-02 15:04:05 UTC"),
+			SyncRunning: syncRunning,
 		},
-		"sync":       syncSummary,
-		"sync_error": syncErrMsg,
+		"sync":         syncSummary,
+		"sync_error":   syncErrMsg,
+		"sync_running": syncRunning,
 	})
 }
 
@@ -410,7 +536,8 @@ func handleAdminStreamingBotCheck(c *gin.Context) {
 
 // POST /api/admin/streaming-bots/sync
 type streamingBotSyncRequest struct {
-	BotID int64 `json:"bot_id" binding:"required"`
+	BotID     int64 `json:"bot_id" binding:"required"`
+	AsyncSync bool  `json:"async_sync"`
 }
 
 func handleAdminStreamingBotSync(c *gin.Context) {
@@ -437,15 +564,44 @@ func handleAdminStreamingBotSync(c *gin.Context) {
 		return
 	}
 
+	if req.AsyncSync {
+		startAsyncCourseSync(req.BotID, username)
+		c.JSON(http.StatusOK, gin.H{"ok": true, "sync_running": true, "bot_id": req.BotID, "username": username})
+		return
+	}
+
 	syncCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	summary, err := sbotEnsureCourses(syncCtx, req.BotID, username)
 	if err != nil {
+		saveSyncResult(req.BotID, username, nil, err.Error())
 		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": err.Error()})
 		return
 	}
+	saveSyncResult(req.BotID, username, summary, "")
 	c.JSON(http.StatusOK, gin.H{"ok": true, "sync": summary})
+}
+
+// GET /api/admin/streaming-bots/sync-status?bot_id=<id>
+func handleAdminStreamingBotSyncStatus(c *gin.Context) {
+	rawID := strings.TrimSpace(c.Query("bot_id"))
+	botID, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || botID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "valid bot_id query param is required"})
+		return
+	}
+	st := getSyncStateSnapshot(botID)
+	if st == nil {
+		c.JSON(http.StatusOK, gin.H{"ok": true, "found": false, "running": false})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"ok":      true,
+		"found":   true,
+		"running": st.Running,
+		"status":  st,
+	})
 }
 
 // DELETE /api/admin/streaming-bots/remove
@@ -484,6 +640,9 @@ func handleAdminStreamingBotRemove(c *gin.Context) {
 		return
 	}
 
+	sbotSyncMu.Lock()
+	delete(sbotSyncStates, req.BotID)
+	sbotSyncMu.Unlock()
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

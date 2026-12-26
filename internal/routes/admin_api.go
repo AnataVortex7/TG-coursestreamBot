@@ -421,6 +421,7 @@ func (e *allRoutes) LoadAdminAPI(r *Route) {
 	api.POST("/streaming-bots/add", handleAdminStreamingBotAdd)
 	api.POST("/streaming-bots/check", handleAdminStreamingBotCheck)
 	api.POST("/streaming-bots/sync", handleAdminStreamingBotSync)
+	api.GET("/streaming-bots/sync-status", handleAdminStreamingBotSyncStatus)
 	api.DELETE("/streaming-bots/remove", handleAdminStreamingBotRemove)
 	api.DELETE("/streaming-bots/remove-invalid", handleAdminStreamingBotRemoveInvalid)
 

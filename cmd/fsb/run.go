@@ -164,14 +164,77 @@ func runApp(cmd *cobra.Command, args []string) {
 	// Silent pre-download (/predownload) साठी — upload सुद्धा त्याच bot-pool
 	// मधून round-robin करतो (access_hash लागत नाही, फक्त token हवा).
 	commands.GetNextUploadBotToken = func() (string, error) {
-		if len(bot.Workers.Bots) == 0 {
+		workers := bot.GetWorkerOrder()
+		if len(workers) == 0 {
 			return "", fmt.Errorf("no worker bots configured")
 		}
-		w := bot.GetNextWorker()
-		if w == nil {
-			return "", fmt.Errorf("no worker available")
+		return workers[0].BotToken, nil
+	}
+	// Sticky per-Colab-worker bot token resolver:
+	// Each Colab worker_id consistently gets the SAME bot token (stable session,
+	// no repeated reconnects) while spreading multiple Colab workers across all
+	// available bots in the pool.
+	// - Download: uses the worker's sticky bot (if it can access channelID, else fallback).
+	// - Upload:
+	//   * logOnly == true (silent /predownload): uses the SAME sticky bot for upload too
+	//     (if it can access logChatID, else fallback to another bot / Main Bot) so all
+	//     available bots share the pre-download load at full speed!
+	//   * logOnly == false (private user delivery): UploadBotToken stays empty so Main Bot
+	//     is always used for private user chats.
+	wmqueue.ResolveWorkerTokens = func(ctx context.Context, workerID string, channelID, logChatID int64, logOnly bool) *wmqueue.WorkerTokenAssignment {
+		workers := bot.GetWorkerOrderForKey(workerID)
+		if len(workers) == 0 {
+			return nil
 		}
-		return w.BotToken, nil
+		out := &wmqueue.WorkerTokenAssignment{}
+		var chosenDownloadWorker *bot.Worker
+
+		if channelID != 0 {
+			for _, w := range workers {
+				if w == nil || w.Client == nil || w.BotToken == "" {
+					continue
+				}
+				inputChannel, err := utils.GetChannelPeer(ctx, w.Client.API(), w.Client.PeerStorage, channelID)
+				if err == nil && inputChannel != nil {
+					out.DownloadBotToken = w.BotToken
+					out.ChannelAccessHash = inputChannel.AccessHash
+					chosenDownloadWorker = w
+					break
+				}
+			}
+		}
+
+		if logOnly {
+			// Prefer the same bot chosen for download so the Colab worker keeps ONE session
+			// for both download and upload.
+			candidates := make([]*bot.Worker, 0, len(workers)+1)
+			if chosenDownloadWorker != nil {
+				candidates = append(candidates, chosenDownloadWorker)
+			}
+			for _, w := range workers {
+				if w == nil || w.Client == nil || w.BotToken == "" {
+					continue
+				}
+				if chosenDownloadWorker != nil && w.BotToken == chosenDownloadWorker.BotToken {
+					continue
+				}
+				candidates = append(candidates, w)
+			}
+			for _, w := range candidates {
+				if logChatID != 0 {
+					logPeer, err := utils.GetChannelPeer(ctx, w.Client.API(), w.Client.PeerStorage, logChatID)
+					if err != nil || logPeer == nil {
+						continue
+					}
+					out.UploadBotToken = w.BotToken
+					out.LogAccessHash = logPeer.AccessHash
+					break
+				}
+				out.UploadBotToken = w.BotToken
+				break
+			}
+		}
+		return out
 	}
 	// Watermark progress edits — HTTP Bot API ऐवजी आधी already-चालू असलेल्या
 	// persistent MTProto connection वापरून बघतो (जास्त reliable — विशेषतः

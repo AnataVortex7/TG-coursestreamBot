@@ -196,6 +196,7 @@ func (w *BotWorkers) RemoveByBotID(tgBotID int64) (bool, error) {
 		w.mut.Unlock()
 		return false, nil
 	}
+	removedToken := w.Bots[idx].BotToken
 	w.Bots = append(w.Bots[:idx], w.Bots[idx+1:]...)
 	if len(w.Bots) == 0 {
 		w.index = 0
@@ -203,6 +204,9 @@ func (w *BotWorkers) RemoveByBotID(tgBotID int64) (bool, error) {
 		w.index = w.index % len(w.Bots)
 	}
 	w.mut.Unlock()
+	if removedToken != "" {
+		clearStickyToken(removedToken)
+	}
 
 	if toStop != nil {
 		toStop.Stop()
@@ -315,6 +319,106 @@ func GetWorkerOrder() []*Worker {
 	for i := 0; i < n; i++ {
 		w := Workers.Bots[(start+i)%n]
 		if w != nil && w.Client != nil {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// stickyWorkerBots maps an external Colab worker_id -> assigned Telegram bot token
+// so each Colab worker consistently uses the same bot token (stable Pyrogram/Telethon
+// session without repeated session switching) while spreading multiple Colab workers
+// evenly across all available bots in the pool.
+var (
+	stickyWorkerMu   sync.Mutex
+	stickyWorkerBots = make(map[string]string)
+)
+
+func clearStickyToken(token string) {
+	stickyWorkerMu.Lock()
+	defer stickyWorkerMu.Unlock()
+	for wk, tok := range stickyWorkerBots {
+		if tok == token {
+			delete(stickyWorkerBots, wk)
+		}
+	}
+}
+
+// ResetStickyWorkerBots clears all worker->bot sticky assignments (used in tests).
+func ResetStickyWorkerBots() {
+	stickyWorkerMu.Lock()
+	defer stickyWorkerMu.Unlock()
+	stickyWorkerBots = make(map[string]string)
+}
+
+// GetWorkerOrderForKey returns all online bots in the pool with the sticky bot
+// assigned to workerKey placed FIRST, followed by the remaining online bots as
+// fallbacks (in case the sticky bot is not in a specific channel).
+// If workerKey is empty, falls back to standard round-robin GetWorkerOrder().
+func GetWorkerOrderForKey(workerKey string) []*Worker {
+	key := strings.TrimSpace(workerKey)
+	if key == "" {
+		return GetWorkerOrder()
+	}
+	all := GetWorkerOrder()
+	if len(all) <= 1 {
+		if len(all) == 1 && all[0] != nil && all[0].BotToken != "" {
+			stickyWorkerMu.Lock()
+			stickyWorkerBots[key] = all[0].BotToken
+			stickyWorkerMu.Unlock()
+		}
+		return all
+	}
+
+	onlineByToken := make(map[string]*Worker, len(all))
+	for _, w := range all {
+		if w != nil && w.BotToken != "" {
+			onlineByToken[w.BotToken] = w
+		}
+	}
+
+	stickyWorkerMu.Lock()
+	// Prune stale mappings pointing to offline/removed tokens
+	for wk, tok := range stickyWorkerBots {
+		if _, ok := onlineByToken[tok]; !ok {
+			delete(stickyWorkerBots, wk)
+		}
+	}
+
+	chosenToken := stickyWorkerBots[key]
+	if chosenToken == "" || onlineByToken[chosenToken] == nil {
+		// Count current worker assignments per online bot token and pick least-loaded
+		counts := make(map[string]int, len(all))
+		for _, tok := range stickyWorkerBots {
+			counts[tok]++
+		}
+		bestIdx := 0
+		bestCount := -1
+		for i, w := range all {
+			if w == nil || w.BotToken == "" {
+				continue
+			}
+			c := counts[w.BotToken]
+			if bestCount == -1 || c < bestCount {
+				bestCount = c
+				bestIdx = i
+			}
+		}
+		if all[bestIdx] != nil {
+			chosenToken = all[bestIdx].BotToken
+			stickyWorkerBots[key] = chosenToken
+		}
+	}
+	stickyWorkerMu.Unlock()
+
+	chosen := onlineByToken[chosenToken]
+	if chosen == nil {
+		return all
+	}
+	out := make([]*Worker, 0, len(all))
+	out = append(out, chosen)
+	for _, w := range all {
+		if w != nil && w.BotToken != chosen.BotToken {
 			out = append(out, w)
 		}
 	}

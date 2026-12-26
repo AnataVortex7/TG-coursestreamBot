@@ -20,6 +20,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -494,6 +495,46 @@ func (q *Queue) Poll(workerID string) *WatermarkJob {
 	return nil
 }
 
+// WorkerTokenAssignment holds the sticky bot tokens resolved for a specific Colab worker.
+type WorkerTokenAssignment struct {
+	DownloadBotToken  string
+	ChannelAccessHash int64
+	UploadBotToken    string
+	LogAccessHash     int64
+}
+
+// ResolveWorkerTokens is wired by cmd/fsb/run.go (dependency injection to avoid import cycles).
+// Given a Colab workerID, source channelID, logChatID, and logOnly (true = silent /predownload),
+// it assigns a consistent sticky bot token for that worker so Pyrogram/Telethon keeps one
+// stable session per worker. When logOnly == false (private user delivery), UploadBotToken is
+// left empty so Main Bot (BOT_TOKEN) is always used for private user messages.
+var ResolveWorkerTokens func(ctx context.Context, workerID string, channelID, logChatID int64, logOnly bool) *WorkerTokenAssignment
+
+// ApplyWorkerTokens safely updates a polled job's download/upload tokens under the queue lock
+// and returns a shallow copy safe to serialize in JSON.
+func (q *Queue) ApplyWorkerTokens(jobID string, assign *WorkerTokenAssignment) *WatermarkJob {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	job, ok := q.jobs[jobID]
+	if !ok {
+		return nil
+	}
+	if assign != nil {
+		if job.ChannelID != 0 && assign.DownloadBotToken != "" {
+			job.DownloadBotToken = assign.DownloadBotToken
+			job.ChannelAccessHash = assign.ChannelAccessHash
+		}
+		if job.LogOnly && assign.UploadBotToken != "" {
+			job.BotToken = assign.UploadBotToken
+			if job.LogChatID != 0 {
+				job.LogAccessHash = assign.LogAccessHash
+			}
+		}
+	}
+	cp := *job
+	return &cp
+}
+
 func (q *Queue) UpdateStatus(jobID, status, errMsg string) {
 	q.mu.Lock()
 	var targetJob *WatermarkJob
@@ -667,12 +708,38 @@ func (q *Queue) Cleanup() {
 // untouched राहतात). Online झाल्यावर तेच job परत Poll() मधून मिळतील आणि
 // त्याच ProgressMsgID पासून fresh सुरू होतील.
 
+const (
+	defaultNoProgressTimeout = 3 * time.Minute
+	maxStallRetries          = 1
+	maxOfflineWorkerRetries  = 2
+)
+
+// NoProgressTimeout returns how long a processing job may go without any
+// /api/colab/progress update before being considered stalled.
+// Configurable via WM_STALL_TIMEOUT_SEC (minimum 60 seconds, default 180s).
+func NoProgressTimeout() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("WM_STALL_TIMEOUT_SEC")); raw != "" {
+		if sec, err := strconv.Atoi(raw); err == nil && sec >= 60 {
+			return time.Duration(sec) * time.Second
+		}
+	}
+	return defaultNoProgressTimeout
+}
+
 func (q *Queue) RequeueStaleProcessingForWorker(workerID string) []*WatermarkJob {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	var affected []*WatermarkJob
+	var failedIDs []string
 	for _, job := range q.jobs {
-		if job.Status == StatusProcessing && job.WorkerID == workerID && time.Since(job.UpdatedAt) > 3*time.Minute {
+		if job.Status == StatusProcessing && job.WorkerID == workerID {
+			job.retries++
+			if job.retries > maxOfflineWorkerRetries {
+				job.Status = StatusFailed
+				job.Error = "colab worker went offline repeatedly"
+				job.UpdatedAt = time.Now()
+				failedIDs = append(failedIDs, job.JobID)
+				continue
+			}
 			job.Status = StatusPending
 			job.WorkerID = ""
 			job.LastProgressSeq = 0
@@ -681,24 +748,31 @@ func (q *Queue) RequeueStaleProcessingForWorker(workerID string) []*WatermarkJob
 			q.pending = append([]string{job.JobID}, q.pending...)
 			affected = append(affected, job)
 		}
+	}
+	q.mu.Unlock()
+	for _, id := range failedIDs {
+		deleteJobFromDB(id)
 	}
 	return affected
 }
 
 // ── RequeueOrphanedProcessing ─────────────────────────────────────────────────
-// नवीन (किंवा परत) Colab worker online झाला तेव्हा call होतो — फक्त त्याच नवीन
-// worker च्या जुन्या WorkerID शी match शोधण्यावर अवलंबून न राहता, सध्या
-// "processing" status मधले आणि सध्या कुठल्याही online worker ला assign
-// नसलेले (म्हणजे त्यांचा WorkerID onlineSet मध्ये नाही) असे सगळे jobs परत
-// "pending" मध्ये टाकतो. हे navin worker ID generate होत असल्यामुळे
-// (notebook restart वर uuid बदलतो) old↔new WorkerID mismatch मुळे job
-// कायमचा orphaned राहण्याची समस्या टाळतो.
+// सध्या "processing" status मधले पण ज्यांचा WorkerID सध्या online नाही असे
+// jobs लगेच परत "pending" मध्ये टाकतो (किंवा retry limit ओलांडल्यास failed).
 func (q *Queue) RequeueOrphanedProcessing(onlineSet map[string]bool) []*WatermarkJob {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	var affected []*WatermarkJob
+	var failedIDs []string
 	for _, job := range q.jobs {
-		if job.Status == StatusProcessing && !onlineSet[job.WorkerID] && time.Since(job.UpdatedAt) > 3*time.Minute {
+		if job.Status == StatusProcessing && job.WorkerID != "" && !onlineSet[job.WorkerID] {
+			job.retries++
+			if job.retries > maxOfflineWorkerRetries {
+				job.Status = StatusFailed
+				job.Error = "colab worker offline (max retries reached)"
+				job.UpdatedAt = time.Now()
+				failedIDs = append(failedIDs, job.JobID)
+				continue
+			}
 			job.Status = StatusPending
 			job.WorkerID = ""
 			job.LastProgressSeq = 0
@@ -708,7 +782,54 @@ func (q *Queue) RequeueOrphanedProcessing(onlineSet map[string]bool) []*Watermar
 			affected = append(affected, job)
 		}
 	}
+	q.mu.Unlock()
+	for _, id := range failedIDs {
+		deleteJobFromDB(id)
+	}
 	return affected
+}
+
+// HandleStalledJobs scans processing jobs that have received no progress updates
+// for longer than timeout. On the first stall it requeues the job once; if it
+// stalls again (or already retried), it marks the job StatusFailed immediately
+// so callers (WaitForDone / /predownload) unblock quickly instead of hanging.
+func (q *Queue) HandleStalledJobs(timeout time.Duration) (requeued []*WatermarkJob, failed []*WatermarkJob) {
+	if timeout <= 0 {
+		timeout = NoProgressTimeout()
+	}
+	now := time.Now()
+	q.mu.Lock()
+	var failedIDs []string
+	for _, job := range q.jobs {
+		if job.Status != StatusProcessing {
+			continue
+		}
+		if now.Sub(job.UpdatedAt) <= timeout {
+			continue
+		}
+		if job.retries < maxStallRetries {
+			job.retries++
+			job.Status = StatusPending
+			job.WorkerID = ""
+			job.LastProgressSeq = 0
+			job.progressBusy = false
+			job.UpdatedAt = now
+			job.retryNotice = fmt.Sprintf("⏱️ No progress for %s — retrying on another worker...", timeout.Round(time.Second))
+			q.pending = append([]string{job.JobID}, q.pending...)
+			requeued = append(requeued, job)
+		} else {
+			job.Status = StatusFailed
+			job.Error = fmt.Sprintf("job stalled: no progress for %s", timeout.Round(time.Second))
+			job.UpdatedAt = now
+			failed = append(failed, job)
+			failedIDs = append(failedIDs, job.JobID)
+		}
+	}
+	q.mu.Unlock()
+	for _, id := range failedIDs {
+		deleteJobFromDB(id)
+	}
+	return requeued, failed
 }
 
 // ── ProcessingJobs ───────────────────────────────────────────────────────────
@@ -909,22 +1030,34 @@ func SubmitJob(
 // karto — output file Koyeb kade kadhich yet nahi.
 
 func WaitForDone(ctx context.Context, jobID string) (success bool, errMsg string, sentMessageID int, logChannelMsgID int) {
-	ticker := time.NewTicker(3 * time.Second)
+	check := func() (done bool, ok bool, errStr string, sentID int, logID int) {
+		job, found := Default.Get(jobID)
+		if !found {
+			return true, false, "job not found in queue", 0, 0
+		}
+		switch job.Status {
+		case StatusDone:
+			return true, true, "", job.SentMessageID, job.LogChannelMsgID
+		case StatusFailed:
+			return true, false, job.Error, 0, 0
+		}
+		return false, false, "", 0, 0
+	}
+	if done, ok, errStr, sentID, logID := check(); done {
+		return ok, errStr, sentID, logID
+	}
+	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			if job, ok := Default.Get(jobID); ok && (job.Status == StatusPending || job.Status == StatusProcessing) {
+				Default.UpdateStatus(jobID, StatusFailed, "job timed out / cancelled")
+			}
 			return false, "context cancelled", 0, 0
 		case <-ticker.C:
-			job, ok := Default.Get(jobID)
-			if !ok {
-				return false, "job not found in queue", 0, 0
-			}
-			switch job.Status {
-			case StatusDone:
-				return true, "", job.SentMessageID, job.LogChannelMsgID
-			case StatusFailed:
-				return false, job.Error, 0, 0
+			if done, ok, errStr, sentID, logID := check(); done {
+				return ok, errStr, sentID, logID
 			}
 		}
 	}
@@ -1429,6 +1562,26 @@ func StartColabWatcher() {
 				}
 			}
 
+			// ── Periodic orphan & no-progress stall check (every 15s) ───────
+			if len(nowOnline) > 0 {
+				_ = Default.RequeueOrphanedProcessing(nowOnline)
+			}
+			stallRequeued, stallFailed := Default.HandleStalledJobs(NoProgressTimeout())
+			for _, job := range stallRequeued {
+				log.Printf("[wmqueue] job %s stalled (no progress) — requeued once", job.JobID)
+				if job.ProgressMsgID > 0 {
+					go EditTgMessage(job.BotToken, job.ChatID, job.ProgressMsgID,
+						fmt.Sprintf("⏱️ *No progress detected*\n📄 `%s`\n🔄 Retrying job...", job.FileName))
+				}
+			}
+			for _, job := range stallFailed {
+				log.Printf("[wmqueue] job %s failed due to stall: %s", job.JobID, job.Error)
+				if job.ProgressMsgID > 0 {
+					go EditTgMessage(job.BotToken, job.ChatID, job.ProgressMsgID,
+						fmt.Sprintf("❌ *Job failed (no progress)*\n📄 `%s`\nReason: %s", job.FileName, job.Error))
+				}
+			}
+
 			previouslyOnline = nowOnline
 		}
 	}()
@@ -1457,7 +1610,7 @@ var wmHTTPClient = &http.Client{
 // सारखं तात्पुरतं असेल तर job "failed" न करता थोड्या वेळाने परत queue करतो —
 // user ला पुन्हा request करावी लागत नाही. FFmpeg/encode errors आणि FLOOD_WAIT
 // retry करत नाही (त्यांनी निकाल बदलत नाही / वेळ वाया जातो).
-const maxTransientRetries = 3
+const maxTransientRetries = 2
 
 var transientErrMarkers = []string{
 	"read timed out", "connect timeout", "connecttimeout", "connectionpool",
@@ -1503,7 +1656,7 @@ func (q *Queue) RetryIfTransient(jobID, errMsg string) bool {
 
 	saveJobToDB(job)
 
-	delay := time.Duration(attempt) * 15 * time.Second
+	delay := time.Duration(attempt) * 5 * time.Second
 	log.Printf("[wmqueue] job %s transient failure — retry %d/%d in %s: %s",
 		jobID, attempt, maxTransientRetries, delay, errMsg)
 
