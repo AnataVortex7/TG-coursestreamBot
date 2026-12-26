@@ -63,6 +63,8 @@ func (e *allRoutes) LoadWeb(r *Route) {
 			c.Redirect(http.StatusFound, "/admin/login")
 			return
 		}
+		c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+		c.Header("Pragma", "no-cache")
 		c.HTML(http.StatusOK, "admin_panel.html", gin.H{})
 	})
 

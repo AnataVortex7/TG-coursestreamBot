@@ -7,8 +7,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"go.uber.org/zap"
+	"time"
+	"sync"
+	"EverythingSuckz/fsb/internal/db"
 
 	"EverythingSuckz/fsb/internal/commands"
+	"github.com/celestix/gotgproto"
 	"github.com/gotd/td/tg"
 )
 
@@ -311,5 +316,92 @@ func TestEnsureBotInAllCourseGroups_MultiUserbotAutoSelectionAndUserAccess(t *te
 	}
 	if summary.Results[3].Status != SyncStatusManualRequired || !strings.Contains(summary.Results[3].UserbotError, "None of the 3 connected Userbot") {
 		t.Errorf("Course 4 should clearly report 3 checked userbots, got: %+v", summary.Results[3])
+	}
+}
+
+func TestStartWorkers_RecordsTimeoutAndMTProtoErrorsInDB(t *testing.T) {
+	origWorkers := Workers
+	origStart := startWorkerFunc
+	origTimeout := workerStartTimeout
+	origListDB := listStreamingBotsDBFunc
+	origUpdDB := updateStreamingBotStatusFunc
+	hangRelease := make(chan struct{})
+	hangDone := make(chan struct{})
+	defer func() {
+		close(hangRelease)
+		<-hangDone
+		Workers = origWorkers
+		startWorkerFunc = origStart
+		workerStartTimeout = origTimeout
+		listStreamingBotsDBFunc = origListDB
+		updateStreamingBotStatusFunc = origUpdDB
+	}()
+
+	Workers = &BotWorkers{Bots: make([]*Worker, 0)}
+	workerStartTimeout = 80 * time.Millisecond
+
+	tokOK := "101010101:AAHokWorkerToken123456789012345678"
+	tokFlood := "202020202:AAHfloodWorkerToken123456789012345"
+	tokHang := "303030303:AAHhangWorkerToken1234567890123456"
+
+	listStreamingBotsDBFunc = func() ([]*db.StreamingBot, error) {
+		return []*db.StreamingBot{
+			{BotID: 101010101, Username: "OkBot", Token: tokOK, AddedBy: "admin", Enabled: true},
+			{BotID: 202020202, Username: "FloodBot", Token: tokFlood, AddedBy: "admin", Enabled: true},
+			{BotID: 303030303, Username: "HangBot", Token: tokHang, AddedBy: "admin", Enabled: true},
+		}, nil
+	}
+
+	var mu sync.Mutex
+	statuses := map[int64]string{}
+	errs := map[int64]string{}
+	updateStreamingBotStatusFunc = func(botID int64, status, lastErr string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		statuses[botID] = status
+		errs[botID] = lastErr
+		return nil
+	}
+
+	startWorkerFunc = func(l *zap.Logger, botToken string, index int) (*gotgproto.Client, error) {
+		switch botToken {
+		case tokOK:
+			return &gotgproto.Client{Self: &tg.User{ID: 101010101, Username: "OkBot"}}, nil
+		case tokFlood:
+			return nil, errors.New("rpc error code 420: FLOOD_WAIT (120)")
+		case tokHang:
+			<-hangRelease
+			close(hangDone)
+			return nil, errors.New("late finish")
+		default:
+			return nil, errors.New("unknown token")
+		}
+	}
+
+	_, err := StartWorkers(zap.NewNop())
+	if err != nil {
+		t.Fatalf("StartWorkers failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if statuses[101010101] != db.TokenStatusValid || errs[101010101] != "" {
+		t.Fatalf("expected OkBot valid with empty error, got status=%q err=%q", statuses[101010101], errs[101010101])
+	}
+	if statuses[202020202] == db.TokenStatusInvalid {
+		t.Fatalf("transient FLOOD_WAIT must not mark FloodBot as invalid")
+	}
+	if !strings.Contains(errs[202020202], "FLOOD_WAIT (120)") {
+		t.Fatalf("expected FloodBot last_error to contain FLOOD_WAIT (120), got %q", errs[202020202])
+	}
+	if !strings.Contains(errs[303030303], "MTProto startup timed out") {
+		t.Fatalf("expected HangBot last_error to record startup timeout, got %q", errs[303030303])
+	}
+
+	// Only OkBot should be online in the worker pool
+	snap := Workers.ListSnapshot()
+	if len(snap) != 1 || snap[0].Self == nil || snap[0].Self.ID != 101010101 {
+		t.Fatalf("expected only OkBot online in pool, got %d workers", len(snap))
 	}
 }

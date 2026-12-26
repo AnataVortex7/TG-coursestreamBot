@@ -3162,7 +3162,7 @@ async function removeWorker(url) {
       method: 'DELETE',
       body: JSON.stringify({worker_url: url})
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) { alert('❌ ' + (d.error || 'Error')); return; }
     loadWorkers();
   } catch(e) {
@@ -3181,7 +3181,7 @@ async function addWorker() {
       method: 'POST',
       body: JSON.stringify({worker_url: url})
     });
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) { msg.textContent = '❌ ' + (d.error || 'Error'); msg.style.color='#f87171'; return; }
     msg.textContent = '✅ Worker added! Health check सुरू आहे...'; msg.style.color='#4ade80';
     input.value = '';
@@ -3383,7 +3383,8 @@ async function loadStreamingBots() {
       const isInvalid = b.token_status === 'invalid';
       let statusBadge = b.online
         ? '<span style="color:#16a34a;font-size:12px;font-weight:600">🟢 Active</span>'
-        : '<span style="color:#d97706;font-size:12px;font-weight:600">🔴 Offline</span>';
+        : '<span style="color:#d97706;font-size:12px;font-weight:600">🔴 Offline</span>' +
+          (b.last_error ? `<div style="font-size:10px;color:#b91c1c;margin-top:2px;max-width:210px;word-break:break-word">${esc(b.last_error)}</div>` : '');
       if (isInvalid) {
         statusBadge = `<span style="color:#dc2626;font-size:12px;font-weight:700">❌ Invalid Token</span>` +
           (b.last_error ? `<div style="font-size:10px;color:#b91c1c;margin-top:2px;max-width:190px;word-break:break-word">${esc(b.last_error)}</div>` : '');
@@ -3447,6 +3448,13 @@ async function checkStreamingBots(botId) {
         msg.style.color = '#dc2626';
       }
       toast(`⚠️ ${d.invalid_count} invalid token(s) found`, 'error');
+    } else if (d.offline_count > 0) {
+      const errDetails = (d.results || []).filter(r => r.error).map(r => `@${r.username}: ${r.error}`).join(' | ');
+      if (msg) {
+        msg.textContent = `⚠️ Token valid आहे, पण ${d.offline_count} bot(s) MTProto connect होऊ शकले नाहीत — ${errDetails || 'Offline'}`;
+        msg.style.color = '#d97706';
+      }
+      toast(`⚠️ ${d.offline_count} bot(s) offline (MTProto failed)`, 'error');
     } else {
       if (msg) {
         msg.textContent = `✅ सर्व ${d.checked} checked token(s) valid आहेत!`;
@@ -3616,7 +3624,7 @@ async function loadLiveStreams() {
 
   try {
     const res = await api('/stream/live');
-    const d = await res.json();
+    const d = await readApiJson(res);
     if (!d.ok) { box.innerHTML = '<div style="padding:16px;color:#f87171">❌ Load failed</div>'; return; }
 
     const active = d.active || [];

@@ -26,7 +26,8 @@ var (
 	sbotDeleteInvalidDB = db.DeleteInvalidStreamingBots
 	sbotVerifyToken     = bot.VerifyBotToken
 	sbotEnsureCourses   = bot.EnsureBotInAllCourseGroups
-	sbotAddToPool       = func(token, source string) (*bot.Worker, error) { return bot.Workers.AddWithSource(token, source) }
+	sbotAddToPool            = func(token, source string) (*bot.Worker, error) { return bot.Workers.AddWithSource(token, source) }
+	sbotCheckConnectTimeout  = 30 * time.Second
 )
 
 // streamingBotSyncState tracks the latest background/sync course-group check for a bot
@@ -440,6 +441,7 @@ type streamingBotCheckResult struct {
 	BotID       int64  `json:"bot_id"`
 	Username    string `json:"username"`
 	Valid       bool   `json:"valid"`
+	Online      bool   `json:"online"`
 	TokenStatus string `json:"token_status"`
 	Error       string `json:"error,omitempty"`
 }
@@ -472,6 +474,7 @@ func handleAdminStreamingBotCheck(c *gin.Context) {
 	results := make([]streamingBotCheckResult, 0, len(targets))
 	invalidCount := 0
 	validCount := 0
+	offlineCount := 0
 
 	for _, b := range targets {
 		if b == nil {
@@ -500,27 +503,48 @@ func handleAdminStreamingBotCheck(c *gin.Context) {
 		}
 
 		validCount++
-		_ = sbotUpdateStatusDB(b.BotID, db.TokenStatusValid, "")
 		// If valid but currently offline in pool, bring it back online synchronously (bounded timeout)
-		// so there is no detached goroutine racing with subsequent Remove calls.
+		// and surface any real MTProto connection error instead of silently swallowing it.
+		var connectErr error
 		if bot.ClientForToken(b.Token) == nil {
-			done := make(chan struct{}, 1)
+			errCh := make(chan error, 1)
 			go func(tok, src string) {
 				defer func() {
-					_ = recover()
-					done <- struct{}{}
+					if r := recover(); r != nil {
+						errCh <- fmt.Errorf("worker startup panic: %v", r)
+					}
 				}()
-				_, _ = sbotAddToPool(tok, src)
+				_, addErr := sbotAddToPool(tok, src)
+				errCh <- addErr
 			}(b.Token, b.AddedBy)
 			select {
-			case <-done:
-			case <-time.After(15 * time.Second):
+			case connectErr = <-errCh:
+			case <-time.After(sbotCheckConnectTimeout):
+				connectErr = fmt.Errorf("MTProto connect timed out after %s", sbotCheckConnectTimeout)
 			}
 		}
+
+		isOnline := bot.ClientForToken(b.Token) != nil
+		if connectErr != nil {
+			offlineCount++
+			errMsg := "MTProto offline: " + connectErr.Error()
+			_ = sbotUpdateStatusDB(b.BotID, db.TokenStatusValid, errMsg)
+			results = append(results, streamingBotCheckResult{
+				BotID:       b.BotID,
+				Username:    info.Username,
+				Valid:       true,
+				Online:      isOnline,
+				TokenStatus: db.TokenStatusValid,
+				Error:       errMsg,
+			})
+			continue
+		}
+		_ = sbotUpdateStatusDB(b.BotID, db.TokenStatusValid, "")
 		results = append(results, streamingBotCheckResult{
 			BotID:       b.BotID,
 			Username:    info.Username,
 			Valid:       true,
+			Online:      isOnline,
 			TokenStatus: db.TokenStatusValid,
 		})
 	}
@@ -530,6 +554,7 @@ func handleAdminStreamingBotCheck(c *gin.Context) {
 		"checked":       len(results),
 		"valid_count":   validCount,
 		"invalid_count": invalidCount,
+		"offline_count": offlineCount,
 		"results":       results,
 	})
 }

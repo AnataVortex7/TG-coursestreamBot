@@ -450,7 +450,7 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 		toStart = append(toStart, tokenSource{Token: tok, AddedBy: "env"})
 	}
 
-	if dbBots, err := db.GetAllStreamingBots(); err != nil {
+	if dbBots, err := listStreamingBotsDBFunc(); err != nil {
 		Workers.logger().Warn("Failed to load persisted streaming bots from DB", zap.Error(err))
 	} else {
 		for _, b := range dbBots {
@@ -493,7 +493,7 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 		go func(i int, ts tokenSource) {
 			defer wg.Done()
 
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), workerStartTimeout)
 			defer cancel()
 
 			done := make(chan error, 1)
@@ -512,16 +512,19 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 						if IsInvalidBotTokenErr(err) {
 							status = db.TokenStatusInvalid
 						}
-						_ = db.UpdateStreamingBotStatus(ts.DBBotID, status, err.Error())
+						_ = updateStreamingBotStatusFunc(ts.DBBotID, status, err.Error())
 					}
 				} else {
 					atomic.AddInt32(&successfulStarts, 1)
 					if ts.DBBotID > 0 {
-						_ = db.UpdateStreamingBotStatus(ts.DBBotID, db.TokenStatusValid, "")
+						_ = updateStreamingBotStatusFunc(ts.DBBotID, db.TokenStatusValid, "")
 					}
 				}
 			case <-ctx.Done():
 				Workers.logger().Error("Timed out starting worker", zap.Int("index", i), zap.String("source", ts.AddedBy))
+				if ts.DBBotID > 0 {
+					_ = updateStreamingBotStatusFunc(ts.DBBotID, "", fmt.Sprintf("MTProto startup timed out (%s)", workerStartTimeout))
+				}
 			}
 		}(i, toStart[i])
 	}
@@ -531,7 +534,12 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 	return Workers, nil
 }
 
-var startWorkerFunc = startWorker
+var (
+	startWorkerFunc              = startWorker
+	workerStartTimeout           = 90 * time.Second
+	listStreamingBotsDBFunc      = db.GetAllStreamingBots
+	updateStreamingBotStatusFunc = db.UpdateStreamingBotStatus
+)
 
 // sessionKeyForBotToken returns a stable identifier (Telegram bot_id prefix before ':')
 // so SQLite session files never collide when bots are removed or reordered.

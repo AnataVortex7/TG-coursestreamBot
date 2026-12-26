@@ -549,3 +549,214 @@ func TestStreamingBotAsyncSyncAndMissingChannels(t *testing.T) {
 		t.Fatal("added bot not found in /list")
 	}
 }
+
+// TestStreamingBotCheck_SurfacesMTProtoErrorAndRecovers verifies that when a saved
+// bot has a valid Telegram token but fails/times out connecting MTProto:
+//  1. POST /check reports offline_count and exact real error (never silently swallowed),
+//  2. GET /list exposes last_error while online=false so the Admin Panel displays it,
+//  3. Once MTProto succeeds on retry, POST /check clears last_error, brings the bot online,
+//     and bot.GetWorkerOrder() spreads load across both Main Bot and the recovered bot.
+func TestStreamingBotCheck_SurfacesMTProtoErrorAndRecovers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	origWorkers := bot.Workers
+	origListDB := sbotListDB
+	origGetDB := sbotGetByIDDB
+	origStatusDB := sbotUpdateStatusDB
+	origVerify := sbotVerifyToken
+	origAddPool := sbotAddToPool
+	origCheckTimeout := sbotCheckConnectTimeout
+	defer func() {
+		bot.Workers = origWorkers
+		sbotListDB = origListDB
+		sbotGetByIDDB = origGetDB
+		sbotUpdateStatusDB = origStatusDB
+		sbotVerifyToken = origVerify
+		sbotAddToPool = origAddPool
+		sbotCheckConnectTimeout = origCheckTimeout
+	}()
+
+	sbotCheckConnectTimeout = 80 * time.Millisecond
+
+	tokMain := "777001000:AAHmainBotToken123456789012345678"
+	tokA := "8813228483:AAHcourse3WorkerToken123456789012"
+	tokB := "8942658618:AAFcourse2WorkerToken123456789012"
+
+	var dbMu sync.Mutex
+	mockDB := map[int64]*db.StreamingBot{
+		8813228483: {
+			BotID:     8813228483,
+			Username:  "Course989803bot",
+			FirstName: "Course3",
+			Token:     tokA,
+			AddedBy:   "admin",
+			Enabled:   true,
+			AddedAt:   time.Now().UTC(),
+		},
+		8942658618: {
+			BotID:     8942658618,
+			Username:  "Course989802bot",
+			FirstName: "Course2",
+			Token:     tokB,
+			AddedBy:   "admin",
+			Enabled:   true,
+			AddedAt:   time.Now().UTC(),
+		},
+	}
+
+	sbotListDB = func() ([]*db.StreamingBot, error) {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		out := make([]*db.StreamingBot, 0, len(mockDB))
+		for _, b := range mockDB {
+			cp := *b
+			out = append(out, &cp)
+		}
+		return out, nil
+	}
+	sbotGetByIDDB = func(botID int64) (*db.StreamingBot, error) {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		if b, ok := mockDB[botID]; ok {
+			cp := *b
+			return &cp, nil
+		}
+		return nil, nil
+	}
+	sbotUpdateStatusDB = func(botID int64, status, lastErr string) error {
+		dbMu.Lock()
+		defer dbMu.Unlock()
+		if b, ok := mockDB[botID]; ok {
+			b.TokenStatus = status
+			b.LastError = lastErr
+			now := time.Now().UTC()
+			b.LastCheckedAt = &now
+		}
+		return nil
+	}
+	sbotVerifyToken = func(ctx context.Context, token string) (*bot.VerifiedBotInfo, error) {
+		switch token {
+		case tokA:
+			return &bot.VerifiedBotInfo{BotID: 8813228483, Username: "Course989803bot", FirstName: "Course3"}, nil
+		case tokB:
+			return &bot.VerifiedBotInfo{BotID: 8942658618, Username: "Course989802bot", FirstName: "Course2"}, nil
+		default:
+			return nil, errors.New("HTTP 401: Unauthorized")
+		}
+	}
+
+	bot.Workers = &bot.BotWorkers{
+		Bots: []*bot.Worker{
+			{
+				ID:        1,
+				Client:    &gotgproto.Client{},
+				Self:      &tg.User{ID: 777001000, Username: "Course989804bot", FirstName: "Course4"},
+				BotToken:  tokMain,
+				IsDefault: true,
+				AddedBy:   "main",
+			},
+		},
+	}
+
+	botAShouldRecover := false
+	sbotAddToPool = func(token, source string) (*bot.Worker, error) {
+		if token == tokA {
+			if !botAShouldRecover {
+				return nil, errors.New("rpc error code 406: AUTH_KEY_DUPLICATED")
+			}
+			w := &bot.Worker{
+				ID:       2,
+				Client:   &gotgproto.Client{},
+				Self:     &tg.User{ID: 8813228483, Username: "Course989803bot", FirstName: "Course3"},
+				BotToken: tokA,
+				AddedBy:  source,
+			}
+			bot.Workers.Bots = append(bot.Workers.Bots, w)
+			return w, nil
+		}
+		if token == tokB {
+			time.Sleep(250 * time.Millisecond)
+			return nil, errors.New("late timeout")
+		}
+		return nil, errors.New("unexpected token")
+	}
+
+	r := gin.New()
+	r.GET("/list", handleAdminStreamingBotList)
+	r.POST("/check", handleAdminStreamingBotCheck)
+
+	// Step 1: Check all bots — both tokens are valid, but MTProto fails/times out
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/check", bytes.NewBufferString(`{}`))
+	req1.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("POST /check status = %d, body = %s", w1.Code, w1.Body.String())
+	}
+	var chkResp struct {
+		OK           bool                      `json:"ok"`
+		ValidCount   int                       `json:"valid_count"`
+		InvalidCount int                       `json:"invalid_count"`
+		OfflineCount int                       `json:"offline_count"`
+		Results      []streamingBotCheckResult `json:"results"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &chkResp); err != nil {
+		t.Fatalf("decode /check failed: %v", err)
+	}
+	if !chkResp.OK || chkResp.ValidCount != 2 || chkResp.InvalidCount != 0 || chkResp.OfflineCount != 2 {
+		t.Fatalf("unexpected /check counts: %+v", chkResp)
+	}
+
+	// Step 2: Verify GET /list exposes last_error for offline bots
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/list", nil))
+	var listResp struct {
+		OK          bool               `json:"ok"`
+		TotalActive int                `json:"total_active"`
+		Bots        []streamingBotView `json:"bots"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode /list failed: %v", err)
+	}
+	if listResp.TotalActive != 1 {
+		t.Fatalf("expected 1 active bot before recovery, got %d", listResp.TotalActive)
+	}
+	byID := map[int64]streamingBotView{}
+	for _, b := range listResp.Bots {
+		byID[b.BotID] = b
+	}
+	if byID[8813228483].Online || !strings.Contains(byID[8813228483].LastError, "AUTH_KEY_DUPLICATED") {
+		t.Fatalf("expected Course989803bot offline with AUTH_KEY_DUPLICATED error, got %+v", byID[8813228483])
+	}
+	if byID[8942658618].Online || !strings.Contains(byID[8942658618].LastError, "timed out") {
+		t.Fatalf("expected Course989802bot offline with timeout error, got %+v", byID[8942658618])
+	}
+
+	// Step 3: Recover Bot A and re-check it -> comes online, clears last_error, enters worker pool
+	botAShouldRecover = true
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPost, "/check", bytes.NewBufferString(`{"bot_id":8813228483}`))
+	req3.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w3, req3)
+	var chkResp2 struct {
+		OK           bool                      `json:"ok"`
+		OfflineCount int                       `json:"offline_count"`
+		Results      []streamingBotCheckResult `json:"results"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &chkResp2); err != nil {
+		t.Fatalf("decode recovery /check failed: %v", err)
+	}
+	if !chkResp2.OK || chkResp2.OfflineCount != 0 || len(chkResp2.Results) != 1 || !chkResp2.Results[0].Online || chkResp2.Results[0].Error != "" {
+		t.Fatalf("expected Bot A online after recovery, got %+v", chkResp2)
+	}
+
+	// Step 4: Verify GetWorkerOrder now includes both Main Bot and Course989803bot for predownload/streaming
+	order1 := bot.GetWorkerOrder()
+	order2 := bot.GetWorkerOrder()
+	if len(order1) != 2 || len(order2) != 2 {
+		t.Fatalf("expected 2 online bots in GetWorkerOrder, got %d and %d", len(order1), len(order2))
+	}
+	if order1[0].BotToken == order2[0].BotToken {
+		t.Fatalf("expected round-robin across Main Bot and Course989803bot, got same first bot %s twice", order1[0].BotToken)
+	}
+}
